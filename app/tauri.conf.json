@@ -2,14 +2,14 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "fishy",
   "mainBinaryName": "fishy",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "identifier": "local.fishy.translate",
   "build": { "frontendDist": "../ui" },
   "app": {
     "withGlobalTauri": true,
     "macOSPrivateApi": true,
     "windows": [],
-    "security": { "csp": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src ipc: http://ipc.localhost" }
+    "security": { "csp": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src ipc: http://ipc.localhost" }
   },
   "bundle": { "active": true, "targets": ["app"], "resources": { "../vendor/engine/": "engine/", "../THIRD-PARTY-NOTICES.md": "THIRD-PARTY-NOTICES.md" }, "icon": ["icons/icon-32.png", "icons/icon.icns", "icons/icon.png"], "macOS": { "minimumSystemVersion": "14.0" } }
 }

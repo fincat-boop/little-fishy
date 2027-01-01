@@ -18,10 +18,15 @@ const NOTES = {
 };
 
 function show(s) {
+  settle();
   card.dataset.phase = s.phase;
+  // A screen reader waits for the finished translation.
+  card.setAttribute("aria-busy", s.phase === "streaming");
   const note = NOTES[s.note];
   // While the next translation is on its way the last one stays, dimmed, so nothing jumps.
+  if (s.phase !== "streaming") shown = "";
   if (s.phase === "failed") text.textContent = note;
+  else if (s.text && s.phase === "streaming" && !still.matches) stream(s.text);
   else if (s.text) write(s.text, s.phase === "ready" || s.phase === "replaced" ? s.mark : null);
   else if (s.fresh) text.textContent = "";
   text.dir = s.phase === "failed" || s.rtl ? "rtl" : "ltr";
@@ -49,6 +54,37 @@ function write(all, mark) {
   name.className = "doubt";
   name.textContent = all.slice(at, at + length);
   text.replaceChildren(all.slice(0, at), name, all.slice(at + length));
+}
+
+// Each new letter flickers through a few signs before it settles. The real letter is in the page from
+// the start, so the card gets its final size at once and nothing is delayed.
+const still = matchMedia("(prefers-reduced-motion: reduce)"), SIGNS = "01<>=+*:/|7i";
+let shown = "", ticking = 0;
+function stream(all) {
+  let same = 0;
+  while (same < shown.length && shown[same] === all[same]) same++;
+  // Only the newest letters flicker, and never letters that join, such as Arabic.
+  const from = Math.max(same, all.length - 6), tail = all.slice(from);
+  shown = all;
+  if (!tail.trim() || /[\u0300-\u036f\u0600-\u06ff\ud800-\udfff]/.test(tail)) return void (text.textContent = all);
+  const cells = [...tail].map((letter) => {
+    const cell = document.createElement("span");
+    cell.textContent = letter;
+    if (letter.trim()) cell.className = "code";
+    return cell;
+  });
+  const roll = () => cells.forEach((c) => (c.dataset.sign = SIGNS[(Math.random() * SIGNS.length) | 0]));
+  text.replaceChildren(all.slice(0, from), ...cells);
+  roll();
+  let left = 4;
+  ticking = setInterval(() => (--left ? roll() : settle()), 45);
+}
+/// Puts the plain text back in place of the flickering letters.
+function settle() {
+  if (!ticking) return;
+  clearInterval(ticking);
+  ticking = 0;
+  text.textContent = shown;
 }
 
 let last = "";

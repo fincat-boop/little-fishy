@@ -36,11 +36,11 @@ In some apps fishy has to copy and paste to read or replace a selection. It puts
 
 ## Install
 
-1. From the [Releases page](https://github.com/fincat-boop/fishy/releases), download `fishy-0.1.0-arm64.dmg` and
-   `fishy-0.1.0-arm64.dmg.sha256` into the same folder, and check that the file is the one that was published. It should
+1. From the [Releases page](https://github.com/fincat-boop/fishy/releases), download `fishy-0.1.1-arm64.dmg` and
+   `fishy-0.1.1-arm64.dmg.sha256` into the same folder, and check that the file is the one that was published. It should
    answer `OK`:
 
-       cd ~/Downloads && shasum -a 256 -c fishy-0.1.0-arm64.dmg.sha256
+       cd ~/Downloads && shasum -a 256 -c fishy-0.1.1-arm64.dmg.sha256
 
 2. Open the file and drag fishy to Applications.
 3. Open fishy. macOS stops it, because this beta is not signed with a paid Apple developer account and Apple has not
@@ -133,6 +133,7 @@ which holds the settings and the model, and remove fishy under System Settings â
   to the [Gemma Terms of Use](https://gemma.ai/resources/terms/), including its
   [prohibited uses](https://gemma.ai/resources/prohibited-use/).
 - The engine: [llama.cpp](https://github.com/ggml-org/llama.cpp).
+- The font: [Handjet](https://github.com/rosettatype/Handjet) by Rosetta Type, SIL Open Font License 1.1.
 - Layout correction follows [HebrewLayoutFixer](https://github.com/fincat-boop/hebrew-layout-fixer), by the same author.
 - Everything else: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 

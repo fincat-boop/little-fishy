@@ -16,6 +16,7 @@ async function refresh() {
   $("permission").hidden = s.trusted;
   $("granted").hidden = !s.trusted;
   $("engine").textContent = s.engine ? "פועל" : "לא פועל";
+  $("engine").classList.toggle("off", !s.engine);
   $("engine-note").textContent = s.engine ? "" : s.model ? "המודל עוד נטען, או שהטעינה נכשלה." : "המודל עוד לא הותקן. אפשר להוריד אותו למעלה.";
   model(s);
   symbols = s.modifiers;
