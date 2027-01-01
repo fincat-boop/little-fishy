@@ -58,6 +58,17 @@ fn money(text: &str, words: &[String]) -> [bool; 3] {
     })
 }
 
+/// Whether the panel should ask for a second look.
+pub fn doubt(source: &str, output: &str, from: Lang, to: Lang) -> bool {
+    let (changed, source) = crate::halves::compare(source, output, from, to);
+    changed
+        || match (from, to) {
+            (Lang::He, Lang::En) | (Lang::En, Lang::He) => differ(&source, output),
+            (Lang::He, _) | (_, Lang::He) => differ_abroad(&source, output, from, to),
+            _ => differ_from_english(&source, output, from, to),
+        }
+}
+
 /// The same question for the other languages, where one of the two texts is Hebrew.
 pub fn differ_abroad(source: &str, output: &str, from: Lang, to: Lang) -> bool {
     let (hebrew, other, l) = if from == Lang::He { (source, output, to) } else { (output, source, from) };
@@ -68,6 +79,28 @@ pub fn differ_abroad(source: &str, output: &str, from: Lang, to: Lang) -> bool {
         || crate::weekdays::time_differs(hebrew, other, l)
         || abroad::numbers(source).iter().any(|n| !theirs.contains(n))
         || abroad::money(source) != abroad::money(output)
+}
+
+/// The same question between English and a language other than Hebrew.
+pub fn differ_from_english(source: &str, output: &str, from: Lang, to: Lang) -> bool {
+    let (a, b) = (abroad::named(source, from), abroad::named(output, to));
+    // "mon", "tues", and Portuguese days that are also "second" to "sixth": the text may be right.
+    static SHORT: LazyLock<[Regex; 6]> = LazyLock::new(|| {
+        [r"sun\b", r"mon\b|second", r"tues?\b|third", r"wed\b|fourth", r"thu(rs?)?\b|fifth", r"fri\b|sixth"].map(|p| Regex::new(&format!(r"(?i)\b(?:{p})")).unwrap())
+    });
+    let english = if from == Lang::En { source } else { output };
+    let days = (0..6).any(|i| a[i] != b[i] && !SHORT[i].is_match(english));
+    // A quarter is also a room in Spanish, so the minutes count only from English.
+    let (t, u) = (abroad::times(source, from), abroad::times(output, to));
+    let times = (0..4).any(|i| t[i] && !u[i] && (i < 2 || from == Lang::En));
+    let theirs = abroad::numbers(output);
+    static LATER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(\d{1,2})(?:[:.]\d\d)?\s?p\.?m\b").unwrap());
+    // "3pm" is rightly "15:00".
+    let later: Vec<(String, String)> = [source, output].iter().flat_map(|t| LATER.captures_iter(t)).filter_map(|c| c[1].parse::<u32>().ok()).map(|n| (n.to_string(), (n + 12).to_string())).collect();
+    // The minutes of a full hour may go: "15:00" is "3pm".
+    static FULL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\d)[:.]00\b").unwrap());
+    let numbers = abroad::numbers(&FULL.replace_all(source, "$1")).iter().any(|n| !theirs.contains(n) && !later.iter().any(|(a, b)| (n == a && theirs.contains(b)) || (n == b && theirs.contains(a))));
+    days || times || numbers || abroad::money(source) != abroad::money(output)
 }
 
 const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
@@ -107,6 +140,35 @@ mod tests {
         assert!(!differ("ניפגש ב-7/9", "Let's meet on September 7"));
         assert!(differ("בתוקף עד 15.3, אחרי זה לא", "Valid until April 15th, not after that"));
         assert!(differ("זה עולה 3 שקל", "It costs a few shekels in March"));
+    }
+    #[test]
+    fn from_english_and_back() {
+        for (en, l, t) in [
+            ("See you on Monday at 3pm, it costs $40", Lang::Es, "Nos vemos el lunes a las 15:00, cuesta 40 $"),
+            ("See you on Monday at 3pm", Lang::De, "Wir sehen uns am Montag um 15 Uhr"),
+            ("The day after tomorrow at 10:30", Lang::Fr, "Après-demain à 10h30"),
+            ("It's 1,250 euros", Lang::It, "Sono 1.250 euro"),
+            ("The second option is fine", Lang::Pt, "A segunda opção está boa"),
+            ("Mon or Tues works", Lang::Pt, "Segunda ou terça está bom"),
+            ("Friday morning", Lang::Ru, "В пятницу утром"),
+            ("It's 20 bucks", Lang::Pt, "São 20 dólares"),
+            ("See you Thursday", Lang::Ar, "أراك يوم الخميس"),
+            ("In fifteen minutes", Lang::Es, "En quince minutos"),
+        ] {
+            assert!(!differ_from_english(en, t, Lang::En, l), "{en} / {t}");
+            assert!(!differ_from_english(t, en, l, Lang::En), "{t} / {en}");
+        }
+        for (en, l, t) in [
+            ("See you on Monday", Lang::Es, "Nos vemos el martes"),
+            ("See you tomorrow", Lang::De, "Bis Montag"),
+            ("It costs 250 shekels", Lang::Es, "Cuesta 250 euros"),
+            ("It costs $40", Lang::It, "Costa 14 $"),
+            ("The day after tomorrow", Lang::Pt, "Amanhã"),
+            ("Three quarters of an hour", Lang::Es, "Media hora"),
+        ] {
+            assert!(differ_from_english(en, t, Lang::En, l), "{en} / {t}");
+        }
+        assert!(!differ_from_english("Mi cuarto está listo", "My room is ready", Lang::Es, Lang::En));
     }
     #[test]
     fn other_languages() {

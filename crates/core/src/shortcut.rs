@@ -1,5 +1,7 @@
 //! Keyboard shortcuts: reading, checking and naming them. A key is its place on the keyboard
 //! (the browser's `KeyboardEvent.code`), so a Hebrew layout gives the same shortcut as an English one.
+use crate::lang::Lang;
+use crate::texts::fill;
 
 pub const DEFAULT_TOGGLE: &str = "Ctrl+Alt+T";
 pub const DEFAULT_APPROVE: &str = "Ctrl+Alt+R";
@@ -202,13 +204,13 @@ impl Shortcut {
 }
 
 /// `text` comes from the setup screen, for example "Ctrl+Alt+KeyR".
-pub fn accept(text: &str, others: &[&str], undo: bool, mac: bool) -> Result<Shortcut, String> {
+pub fn accept(text: &str, others: &[&str], undo: bool, mac: bool, mine: Lang) -> Result<Shortcut, String> {
     let tell = |r: Refused, label: &str| match r {
-        Refused::NoModifier if mac => "צריך ללחוץ גם על ⌃, ⌥ או ⌘ יחד עם המקש.".to_string(),
-        Refused::NoModifier => "צריך ללחוץ גם על Ctrl או Alt יחד עם המקש.".into(),
-        Refused::Key => "אי אפשר להשתמש במקש הזה. נסו מקש אחר.".into(),
-        Refused::Reserved => format!("הקיצור {} שמור למערכת או לעריכת טקסט. בחרו אחר.", isolate(label)),
-        Refused::Same => "הקיצור הזה כבר משמש לפעולה אחרת.".into(),
+        Refused::NoModifier if mac => fill(mine, "keys.modifier", &[]),
+        Refused::NoModifier => fill(mine, "keys.modifier.windows", &[]),
+        Refused::Key => fill(mine, "keys.odd", &[]),
+        Refused::Reserved => fill(mine, "keys.reserved", &[("keys", &isolate(label))]),
+        Refused::Same => fill(mine, "keys.same", &[]),
     };
     let s = Shortcut::parse(text, mac).ok_or_else(|| tell(Refused::Key, ""))?;
     let others: Vec<Shortcut> = others.iter().filter_map(|o| Shortcut::parse(o, mac)).collect();
@@ -218,17 +220,12 @@ pub fn accept(text: &str, others: &[&str], undo: bool, mac: bool) -> Result<Shor
 
 /// What people should know about a shortcut that other apps use too. The replace shortcut is taken
 /// only while the panel shows a translation, the others as long as the app is open.
-pub fn warning(stored: &str, replace: bool, mac: bool) -> Option<String> {
+pub fn warning(stored: &str, replace: bool, mac: bool, mine: Lang) -> Option<String> {
     let s = Shortcut::parse(stored, mac).filter(|s| s.common(mac))?;
-    let name = isolate(&s.label(mac));
-    Some(if replace {
-        format!("אפליקציות אחרות משתמשות ב-{name}. כשהחלונית מציגה תרגום הוא מחליף את הטקסט, ובשאר הזמן הוא פועל אצלן כרגיל.")
-    } else {
-        format!("אפליקציות אחרות משתמשות ב-{name}. כל עוד fishy פתוח, הוא לא יפעל אצלן.")
-    })
+    Some(fill(mine, if replace { "keys.shared.replace" } else { "keys.shared" }, &[("keys", &isolate(&s.label(mac)))]))
 }
 
-/// Keeps a shortcut in left-to-right order inside a Hebrew sentence.
+/// Keeps a shortcut in left-to-right order inside a sentence of either direction.
 pub fn isolate(label: &str) -> String {
     format!("\u{2066}{label}\u{2069}")
 }
@@ -262,7 +259,7 @@ mod tests {
         }
         for s in [DEFAULT_TOGGLE, DEFAULT_APPROVE] {
             for m in [true, false] {
-                assert_eq!(accept(s, &[], false, m).unwrap().stored(), s);
+                assert_eq!(accept(s, &[], false, m, Lang::He).unwrap().stored(), s);
             }
         }
     }
@@ -302,21 +299,27 @@ mod tests {
     #[test]
     fn shortcuts_of_other_apps_come_with_a_warning() {
         for s in ["Super+2", "Super+T", "Super+W", "Super+F", "Super+S", "Shift+Super+T"] {
-            assert!(mac(s).is_ok() && warning(s, true, true).unwrap().contains("כרגיל") && warning(s, false, true).unwrap().contains("לא יפעל"), "{s}");
+            assert!(mac(s).is_ok() && warning(s, true, true, Lang::He).unwrap().contains("כרגיל") && warning(s, false, true, Lang::He).unwrap().contains("לא יפעל"), "{s}");
         }
         for s in [DEFAULT_TOGGLE, DEFAULT_APPROVE, DEFAULT_FIX, DEFAULT_UNDO, "Super+0", "Ctrl+Super+2"] {
-            assert_eq!(warning(s, false, true), None, "{s}");
+            assert_eq!(warning(s, false, true, Lang::He), None, "{s}");
         }
     }
 
     #[test]
+    fn in_english_too() {
+        assert!(accept("Super+KeyC", &[], false, true, Lang::En).unwrap_err().starts_with("\u{2066}⌘C\u{2069} is kept"));
+        assert!(warning("Super+2", true, true, Lang::En).unwrap().contains("as usual"));
+    }
+
+    #[test]
     fn two_actions_need_two_shortcuts() {
-        assert!(accept("Ctrl+Alt+KeyT", &[DEFAULT_APPROVE, "control+option+t"], false, true).unwrap_err().contains("אחרת"));
-        assert!(accept("Ctrl+Alt+KeyY", &["Ctrl+Alt+T"], false, true).is_ok());
-        assert!(accept("Super+KeyC", &[], false, true).unwrap_err().contains("\u{2066}⌘C\u{2069}"));
+        assert!(accept("Ctrl+Alt+KeyT", &[DEFAULT_APPROVE, "control+option+t"], false, true, Lang::He).unwrap_err().contains("אחרת"));
+        assert!(accept("Ctrl+Alt+KeyY", &["Ctrl+Alt+T"], false, true, Lang::He).is_ok());
+        assert!(accept("Super+KeyC", &[], false, true, Lang::He).unwrap_err().contains("\u{2066}⌘C\u{2069}"));
         // The defaults of the program that the correction came from. ⌘Z only for undo.
-        assert_eq!(accept(DEFAULT_FIX, &[], false, true).unwrap().label(true), "⇧⌘H");
-        assert!(accept(DEFAULT_UNDO, &[], false, true).is_err() && accept(DEFAULT_UNDO, &[], true, true).is_ok());
-        assert!(accept("Super+KeyC", &[], true, true).is_err());
+        assert_eq!(accept(DEFAULT_FIX, &[], false, true, Lang::He).unwrap().label(true), "⇧⌘H");
+        assert!(accept(DEFAULT_UNDO, &[], false, true, Lang::He).is_err() && accept(DEFAULT_UNDO, &[], true, true, Lang::He).is_ok());
+        assert!(accept("Super+KeyC", &[], true, true, Lang::He).is_err());
     }
 }

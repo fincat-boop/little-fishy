@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<meta charset="utf-8">
+<title>little fishy</title>
+<link rel="stylesheet" href="style.css">
+<body class="welcome">
+<svg id="fish" aria-hidden="true"><path/><circle r="5.7"/></svg>
+<h1>little fishy</h1>
+<p id="ask"><span lang="en">My language</span> · <span lang="he" dir="rtl">השפה שלי</span></p>
+<div class="pick" role="group" aria-labelledby="ask">
+  <button data-mine="en" lang="en">English</button>
+  <button data-mine="he" lang="he" dir="rtl">עברית</button>
+</div>
+<p id="error" role="alert" dir="auto"></p>
+<script src="swim.js"></script>
+<script src="welcome.js"></script>

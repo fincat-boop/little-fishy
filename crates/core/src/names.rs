@@ -99,11 +99,29 @@ pub struct Unsure {
 pub struct Names {
     /// The person's own, as (Hebrew, English). They come before the built-in ones.
     own: Vec<(String, String)>,
+    /// Names of people who write in English, with no Hebrew in them: as written, and as translated.
+    plain: Vec<(String, String)>,
+}
+
+/// A name from the settings, in the order in which names are kept: Hebrew first, where there is Hebrew. Otherwise
+/// the text that says what is wrong.
+pub fn saved(mine: Lang, own: &str, translated: &str) -> Result<(String, String), &'static str> {
+    let clean = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (own, translated) = (clean(own), clean(translated));
+    let he = |s: &str| s.chars().any(hebrew);
+    if he(&own) != (mine == Lang::He) || !own.chars().any(char::is_alphabetic) || !(2..=40).contains(&own.chars().count()) {
+        return Err("names.bad.from");
+    }
+    if !translated.chars().any(char::is_alphanumeric) || mine == Lang::He && he(&translated) || translated.chars().count() > 40 {
+        return Err("names.bad.to");
+    }
+    Ok(if he(&translated) { (translated, own) } else { (own, translated) })
 }
 
 impl Names {
     pub fn new(own: &[(String, String)]) -> Self {
-        Names { own: own.to_vec() }
+        let (own, plain) = own.iter().cloned().partition(|n| n.0.chars().any(hebrew));
+        Names { own, plain }
     }
 
     /// The names that suit a language. One saved in Latin letters goes everywhere, as brands do. One in
@@ -113,7 +131,8 @@ impl Names {
             let other = |a: char, b: char| en.chars().any(|c| (a..=b).contains(&c));
             (!other('\u{400}', '\u{52f}') || l == Lang::Ru) && (!other('\u{620}', '\u{6ff}') || l == Lang::Ar)
         };
-        Names { own: self.own.iter().filter(|n| fits(&n.1)).cloned().collect() }
+        let fitting = |all: &[(String, String)]| all.iter().filter(|n| fits(&n.1)).cloned().collect();
+        Names { own: fitting(&self.own), plain: fitting(&self.plain) }
     }
 
     fn spellings(&self) -> impl Iterator<Item = (&str, &str)> {
@@ -225,6 +244,19 @@ impl Names {
         out
     }
 
+    /// From English to a language other than Hebrew: the person's own names as they chose to translate them.
+    pub fn chosen(&self, source: &str, output: &str) -> String {
+        let mut out = output.to_string();
+        for (a, b) in self.plain.iter().filter(|(a, b)| a != b && !whole(source, a, false).is_empty() && whole(output, b, false).is_empty()) {
+            out = put(&out, &whole(&out, a, false), b);
+        }
+        out
+    }
+    /// One of them that is missing.
+    pub fn missing(&self, source: &str, output: &str) -> bool {
+        self.plain.iter().any(|(a, b)| !whole(source, a, false).is_empty() && whole(output, b, false).is_empty())
+    }
+
     /// A listed name that is not in the translation.
     pub fn lost(&self, source: &str, output: &str, from: Lang) -> bool {
         if from == Lang::He {
@@ -248,6 +280,12 @@ impl Names {
             capitals(&text).into_iter().map(|(a, b)| text[a..b].to_string()).filter(|w| !self.spellings().any(|s| s.1.split(' ').any(|p| p == w))).collect()
         };
         words
+    }
+
+    /// Capitalised words of an English source that are not days, months or languages.
+    pub fn in_english(source: &str) -> Vec<String> {
+        let text = speech::words_only(source);
+        Names::capitals(&text).into_iter().filter(|w| !speech::chat(w) && !USUAL.contains(&format!(" {} ", w.to_lowercase()))).collect()
     }
 
     /// Capitalised words of an English translation. The caller asks a dictionary about these too.
@@ -399,6 +437,25 @@ mod tests {
         ] {
             assert_eq!(he(a), b);
         }
+    }
+    #[test]
+    fn names_from_the_settings() {
+        let s = |a: &str, b: &str| (a.to_string(), b.to_string());
+        assert_eq!(saved(Lang::He, " טופי  כהן ", "Toffy"), Ok(s("טופי כהן", "Toffy")));
+        assert_eq!(saved(Lang::He, "Toffy", "טופי"), Err("names.bad.from"));
+        assert_eq!(saved(Lang::He, "טופי", "טופי"), Err("names.bad.to"));
+        assert_eq!(saved(Lang::En, "Toffy", "טופי"), Ok(s("טופי", "Toffy")));
+        assert_eq!(saved(Lang::En, "Toffy", "Тоффи"), Ok(s("Toffy", "Тоффи")));
+        assert_eq!(saved(Lang::En, "טופי", "Toffy"), Err("names.bad.from"));
+        assert_eq!(saved(Lang::En, "T", "Toffy"), Err("names.bad.from"));
+        assert_eq!(saved(Lang::En, "Toffy", " ? "), Err("names.bad.to"));
+
+        let n = Names::new(&[s("Toffy", "Тоффи"), s("Acme", "Acme")]);
+        assert_eq!(n.fitting(Lang::Ru).chosen("Ask Toffy", "Спроси Toffy"), "Спроси Тоффи");
+        assert_eq!(n.fitting(Lang::Es).chosen("Ask Toffy", "Pregunta a Toffy"), "Pregunta a Toffy");
+        assert!(n.missing("Ask Acme", "Pregunta a la cumbre") && !n.missing("Ask Acme", "Pregunta a Acme"));
+        // They have no part in Hebrew.
+        assert_eq!(n.after("Ask Acme today", "תשאל את Acme היום", Lang::En), "תשאל את Acme היום");
     }
     #[test]
     fn ordinary_words_stay() {

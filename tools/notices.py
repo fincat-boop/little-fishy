@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prints THIRD-PARTY-NOTICES.md: everything inside fishy.app that others wrote, with its licence texts.
+"""Prints THIRD-PARTY-NOTICES.md: everything inside the app that others wrote, with its licence texts.
 Reads the crates that Cargo already has; run any cargo build first."""
 import hashlib, json, pathlib, subprocess, sys
 
@@ -21,21 +21,17 @@ while todo:
 crates = sorted((packages[i] for i in seen if packages[i]["source"]), key=lambda p: (p["name"], p["version"]))
 
 out = ["# Third-party notices", "",
-"fishy itself is under the licence in `LICENSE`. This file lists the work of others that fishy contains or uses.", "",
+"little fishy itself is under the licence in `LICENSE`. This file lists the work of others that little fishy contains or uses.", "",
 "## The translation model (not included)", "",
-"fishy uses Google's TranslateGemma. The model is not part of this repository or of the app. A person who asks for it",
-"downloads it from the Ollama library, after agreeing to its terms. On the computer, fishy then makes a changed copy:",
+"little fishy uses Google's TranslateGemma. The model is not part of this repository or of the app. A person who asks for it",
+"downloads it from the Ollama library, after agreeing to its terms. On the computer, little fishy then makes a changed copy:",
 "it removes the image part and adds settings that llama.cpp needs. The words that the model produces are not changed by this.", "",
 "> Gemma is provided under and subject to the Gemma Terms of Use found at gemma.ai/resources/terms", "",
 "Prohibited uses: https://gemma.ai/resources/prohibited-use/", "",
-"Google did not make, review or endorse fishy.", "",
+"Google did not make, review or endorse little fishy.", "",
 "## Layout correction", "",
 "The keyboard layout correction follows HebrewLayoutFixer, https://github.com/fincat-boop/hebrew-layout-fixer,",
 "by the same author. MIT License, Copyright (c) 2026 HebrewLayoutFixer contributors.", "",
-"## The font", "",
-"The windows use Handjet by Rosetta Type, https://github.com/rosettatype/Handjet, under the SIL Open Font License 1.1.",
-"`ui/handjet.woff2` is a modified version: it holds only the letters that fishy needs.", "",
-"```text", (ROOT / "licenses/font/Handjet.txt").read_text().strip(), "```", "",
 "## The translation engine", "",
 "`Contents/Resources/engine` holds the official macOS build of llama.cpp, https://github.com/ggml-org/llama.cpp,",
 "at the version named in `tools/fetch-engine.sh`. It contains the parts below. SHA-1 by Steve Reid and SHA-256 by",

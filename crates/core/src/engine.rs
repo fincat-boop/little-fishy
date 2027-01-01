@@ -30,6 +30,11 @@ impl Tone {
     }
 }
 
+/// Whether the tone changes anything between two languages.
+pub fn tone_matters(from: Lang, to: Lang) -> bool {
+    (from, to) == (Lang::He, Lang::En)
+}
+
 /// TranslateGemma's documented single-message prompt, in Gemma's turn markers.
 /// Two blank lines before the text are part of the format.
 pub fn prompt(job: &Job) -> String {
@@ -37,14 +42,16 @@ pub fn prompt(job: &Job) -> String {
     let (t, tc) = (job.to.english_name(), job.to.code());
     // Typed text must not be able to close the turn.
     let text = job.text.replace("<start_of_turn>", "").replace("<end_of_turn>", "");
-    // Measured on informal sentences: better than the documented prompt from
-    // Hebrew to English, worse the other way. No examples in it: the model sometimes answered with one.
-    if (job.from, job.to) == (Lang::He, Lang::En) {
-        // Compares instructions without a new build.
-        #[cfg(test)]
-        if let Ok(p) = std::env::var("PANEL_PROMPT") {
+    // Compares instructions without a new build, for one pair of languages.
+    #[cfg(test)]
+    if let Ok(p) = std::env::var("PANEL_PROMPT") {
+        if std::env::var("PANEL_PAIR").unwrap_or("he-en".into()) == format!("{fc}-{tc}") {
             return format!("<start_of_turn>user\n{}<end_of_turn>\n<start_of_turn>model\n", p.replace("{text}", &text));
         }
+    }
+    // Measured on informal sentences: better than the documented prompt from
+    // Hebrew to English, worse the other way. No examples in it: the model sometimes answered with one.
+    if tone_matters(job.from, job.to) {
         if job.tone == Tone::Professional {
             return format!(
                 "<start_of_turn>user\n\

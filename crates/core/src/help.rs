@@ -4,18 +4,28 @@ use crate::controller::{Job, Problem};
 use crate::engine::Engine;
 use crate::lang::Lang;
 use crate::names::Names;
-use crate::{abroad, money, senses, speech, weekdays};
+use crate::{abroad, halves, money, senses, speech, weekdays};
 use std::sync::atomic::AtomicBool;
 
 pub fn translate(engine: &dyn Engine, names: &Names, job: &Job, cancel: &AtomicBool, on_text: &mut dyn FnMut(&str)) -> Option<Result<String, Problem>> {
+    let hebrew = job.from == Lang::He || job.to == Lang::He;
     let foreign = if job.from == Lang::He { job.to } else { job.from };
     let names = &names.fitting(foreign);
+    // Between English and the rest the names and days stay as the engine writes them, and are only checked.
     let mut text = names.before(&job.text, job.from);
     if job.from == Lang::He {
         text = senses::spell(&text, job.to);
     }
-    text = weekdays::spell(&abroad::plain_shekels(&text, job.from), job.from, job.to);
+    text = halves::spell(&text, job.from);
+    text = abroad::plain_shekels(&text, job.from);
+    if hebrew {
+        text = weekdays::spell(&text, job.from, job.to);
+    }
     let fix = |t: &str| {
+        if !hebrew {
+            let t = abroad::keep_shekels(&job.text, t, job.to);
+            return if job.from == Lang::En { names.chosen(&job.text, &t) } else { t };
+        }
         let t = &if job.to == Lang::He { senses::tidy(t) } else { t.to_string() };
         let t = if foreign != Lang::En {
             let t = if job.to == Lang::He { abroad::right_day(&job.text, t, job.from) } else { abroad::unbracket(t, job.to) };
@@ -81,6 +91,9 @@ mod tests {
             let (source, output) = (text(&[" ", "", ", "]), text(&[" ", "", "."]));
             let mut c = Controller::new(Lang::FOREIGN[i % 8], 0);
             c.names = names.clone();
+            if i % 3 == 0 && c.foreign != Lang::En {
+                c.mine = Lang::En;
+            }
             c.set_live(true);
             let len = len16(&source);
             for selection in [Range { start: len, len: 0 }, Range { start: 0, len }, Range { start: len / 2, len: len / 3 }] {
@@ -113,6 +126,7 @@ mod tests {
             for row in rows {
                 let text = row[1].as_str().unwrap().to_string();
                 let mut c = Controller::new(std::env::var("PANEL_LANG").ok().and_then(|l| Lang::from_code(&l)).unwrap_or(Lang::En), 0);
+                c.mine = std::env::var("PANEL_MINE").ok().and_then(|l| Lang::from_code(&l)).unwrap_or(Lang::He);
                 c.tone = crate::engine::Tone::from_name(&std::env::var("PANEL_TONE").unwrap_or_default());
                 c.set_live(true);
                 let focus = Focus::Field(Field { id: 1, selection: Range { start: 0, len: len16(&text) }, text: text.clone(), editable: true, code_app: false, bounds: Default::default() });

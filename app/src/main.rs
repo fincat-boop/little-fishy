@@ -1,4 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod check;
+mod held;
 mod platform;
 mod server;
 
@@ -11,6 +13,9 @@ use panel_core::names::Names;
 use panel_core::place::{anchor, fixed, follow, Anchor, Rect, MAX};
 use panel_core::model::{self, Failure, Stage, GEMMA};
 use panel_core::shortcut;
+use panel_core::texts::{self, fill, text};
+use panel_core::{engine, names};
+use held::Held;
 use platform::{Correction, KeyboardState, Native, Platform, Written};
 use serde::{Deserialize, Serialize};
 use server::Server;
@@ -31,6 +36,8 @@ const MAC: bool = cfg!(target_os = "macos");
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 struct Settings {
+    /// "My language": of every text here, of what the person writes, and of the replies they read.
+    language: String,
     target: String,
     /// "professional" or "casual".
     tone: String,
@@ -52,7 +59,9 @@ struct Settings {
 }
 impl Default for Settings {
     fn default() -> Self {
+        // A file from before this setting has no language, and those people all used Hebrew.
         Settings {
+            language: "he".into(),
             target: "en".into(),
             tone: "professional".into(),
             toggle: shortcut::DEFAULT_TOGGLE.into(),
@@ -70,9 +79,24 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// A saved language may be one that is not offered.
+    /// The first time: the computer's language where there are texts for it, otherwise English.
+    fn first(computer: Option<&str>) -> Self {
+        let code = computer.and_then(|c| c.split(['-', '_']).next()).map(|c| if c == "iw" { "he" } else { c });
+        let mine = texts::languages().find(|l| Some(l.code()) == code).unwrap_or(Lang::En);
+        let target = if mine == Lang::En { Lang::Es } else { Lang::En };
+        Settings { language: mine.code().into(), target: target.code().into(), ..Settings::default() }
+    }
+    fn mine(&self) -> Lang {
+        texts::languages().find(|l| l.code() == self.language).unwrap_or(Lang::En)
+    }
+    /// A saved language may be one that is not offered, or the person's own.
     fn foreign(&self) -> Lang {
-        Lang::OFFERED.iter().map(|l| l.0).find(|l| l.code() == self.target).unwrap_or(Lang::En)
+        let mine = self.mine();
+        Lang::offered(mine).find(|l| l.code() == self.target).unwrap_or(Lang::En.target_for(mine))
+    }
+    fn in_language(self, mine: Lang) -> Self {
+        let target = self.foreign().target_for(mine);
+        Settings { language: mine.code().into(), target: target.code().into(), ..self }
     }
     fn correction(&self) -> Correction {
         Correction {
@@ -80,6 +104,7 @@ impl Settings {
             auto: self.auto,
             words: self.words,
             pair: self.pair.clone(),
+            language: self.mine().code(),
             undo: shortcut::Shortcut::parse(&self.undo, MAC),
         }
     }
@@ -113,15 +138,18 @@ enum Msg {
     Dismiss,
     Dropped(Rect),
     Follow,
-    Target(Lang),
+    /// "My language" and the one to translate into.
+    Languages(Lang, Lang),
     Tone(Tone),
     Names(Names),
+    /// Only for the start-up check.
+    Ping(Sender<()>),
     Partial(u64, String),
     Done(u64, Result<String, Problem>),
 }
 
 struct Shared {
-    settings: Mutex<Settings>,
+    settings: Held<Settings>,
     file: PathBuf,
     tx: Sender<Msg>,
     server: Arc<Server>,
@@ -129,37 +157,41 @@ struct Shared {
     models: PathBuf,
     install: Mutex<Install>,
     stop_install: AtomicBool,
-    size: Mutex<(f64, f64)>,
+    size: Held<(f64, f64)>,
     /// While a shortcut is being recorded, fishy's own shortcuts are off.
     recording: AtomicBool,
     /// The last word that may be a name the engine guessed, and what it became. In memory only.
-    guess: Mutex<Option<(String, String)>>,
+    guess: Held<Option<(String, String)>>,
     /// The person chose to teach it, so the settings should put the cursor there.
     teach: AtomicBool,
-    teach_item: MenuItem<tauri::Wry>,
-    auto_item: CheckMenuItem<tauri::Wry>,
-    keyboard: Mutex<KeyboardState>,
+    /// Nothing was saved before this start, not by an earlier version either.
+    first: bool,
+    menu: Labels,
+    keyboard: Held<KeyboardState>,
     live: AtomicBool,
 }
 impl Shared {
+    fn mine(&self) -> Lang {
+        self.settings.get().mine()
+    }
     fn use_correction(&self, next: Settings) -> Result<(), String> {
         let auto = next.correct && next.auto;
         let saved = self.save(next);
-        let s = self.settings.lock().unwrap();
-        let _ = self.auto_item.set_checked(if saved.is_ok() { auto } else { s.correct && s.auto });
+        let s = self.settings.get();
+        let _ = self.menu.auto.set_checked(if saved.is_ok() { auto } else { s.correct && s.auto });
         let _ = self.tx.send(Msg::Correction);
         saved
     }
     /// The separate app holds this same shortcut, and both would answer it.
     fn other(&self) -> bool {
-        self.keyboard.lock().unwrap().other_running
+        self.keyboard.get().other_running
     }
     fn save(&self, next: Settings) -> Result<(), String> {
         // Through a second file, so that a full disk or a crash never leaves half a file.
         let new = self.file.with_extension("new");
         let write = || std::fs::write(&new, serde_json::to_vec_pretty(&next)?).and_then(|()| std::fs::rename(&new, &self.file));
-        write().map_err(|_| "ההגדרות לא נשמרו. בדקו שיש מקום פנוי בדיסק.")?;
-        *self.settings.lock().unwrap() = next;
+        write().map_err(|_| text(next.mine(), "error.save"))?;
+        self.settings.set(next);
         Ok(())
     }
 }
@@ -182,54 +214,74 @@ fn main() {
     if std::env::args().any(|a| a == "--keyboard-check") {
         return platform::check::run();
     }
+    let trial = check::folder();
     // Two at once would correct and translate everything twice.
-    if platform::already_running() {
+    if trial.is_none() && platform::already_running() {
         return;
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-        .invoke_handler(tauri::generate_handler![panel_size, setup_state, save_target, save_tone, save_correction, toggle_live, record, save_shortcut, reset_shortcuts, add_name, remove_name, open_accessibility, open_page, get_model, stop_model])
-        .setup(|app| {
+        .invoke_handler(tauri::generate_handler![panel_size, setup_state, texts, save_language, choose_language, welcome_done, save_target, save_tone, save_correction, toggle_live, record, save_shortcut, reset_shortcuts, add_name, remove_name, open_accessibility, open_page, get_model, stop_model])
+        .setup(move |app| {
             #[cfg(target_os = "macos")]
-            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            app.set_activation_policy(if trial.is_some() { tauri::ActivationPolicy::Prohibited } else { tauri::ActivationPolicy::Accessory });
 
-            let dir = app.path().app_data_dir()?;
+            let dir = trial.clone().map_or_else(|| app.path().app_data_dir(), Ok)?;
             std::fs::create_dir_all(&dir)?;
             let file = dir.join("settings.json");
             // Early versions kept the same files under another name. They are read and never changed.
             let earlier = dir.with_file_name(platform::EARLIER);
             let read = |f: PathBuf| std::fs::read(f).ok().and_then(|b| serde_json::from_slice::<Settings>(&b).ok());
-            let settings = read(file.clone()).or_else(|| read(earlier.join("settings.json"))).unwrap_or_default();
+            let old = earlier.join("settings.json");
+            let first = !file.exists() && !old.exists();
+            let settings = read(file.clone()).or_else(|| read(old)).unwrap_or_else(|| if first { Settings::first(platform::language().as_deref()) } else { Settings::default() });
+            let settings = if trial.is_some() { check::quiet(settings) } else { settings };
             let models = dir.join("models");
             let server = Arc::new(Server::new(app.path().resource_dir().ok(), vec![models.clone(), earlier.join("models")]));
             server.keep();
             let (tx, rx) = channel();
 
-            build_windows(app.handle(), tx.clone())?;
-            let (teach_item, auto_item) = build_tray(app.handle(), tx.clone(), settings.correct && settings.auto)?;
+            let menu = build_tray(app.handle(), tx.clone(), settings.mine(), settings.correct && settings.auto, trial.is_none())?;
             let bound = bind_shortcuts(app.handle(), &settings, false, &tx);
-            let (foreign, tone) = (settings.foreign(), Tone::from_name(&settings.tone));
+            let (languages, tone) = ((settings.mine(), settings.foreign()), Tone::from_name(&settings.tone));
             let names = Names::new(&settings.names);
             app.manage(Shared {
-                settings: Mutex::new(settings),
+                settings: Held::new(settings),
                 file,
                 tx: tx.clone(),
                 server: server.clone(),
                 models,
                 install: Mutex::default(),
                 stop_install: AtomicBool::new(false),
-                size: Mutex::new((160.0, 44.0)),
+                size: Held::new((160.0, 44.0)),
                 recording: AtomicBool::new(false),
-                guess: Mutex::new(None),
+                guess: Held::new(None),
                 teach: AtomicBool::new(false),
-                teach_item,
-                auto_item,
-                keyboard: Mutex::default(),
+                first,
+                menu,
+                keyboard: Held::default(),
                 live: AtomicBool::new(false),
             });
+            // After the state is there, because the panel asks for its texts at once.
+            build_windows(app.handle(), tx.clone())?;
             let no_model = server.model().is_none();
             let handle = app.handle().clone();
-            std::thread::spawn(move || run(handle, foreign, tone, names, server, tx, rx));
+            std::thread::spawn(move || run(handle, languages, tone, names, server, tx, rx));
+            // "--welcome" shows the first window again, and changes only the language, if one is chosen.
+            let welcome = first || std::env::args().any(|a| a == "--welcome");
+            if welcome {
+                welcome_window(app.handle(), trial.is_none())?;
+            }
+            if trial.is_some() {
+                if !welcome {
+                    setup_window(app.handle(), false)?;
+                }
+                check::begin(app.handle().clone());
+                return Ok(());
+            }
+            if welcome {
+                return Ok(());
+            }
             if bound.is_err() || no_model || !Native::new().trusted() {
                 open_setup(app.handle());
             }
@@ -254,7 +306,7 @@ fn main() {
 
 fn build_windows(app: &AppHandle, tx: Sender<Msg>) -> tauri::Result<()> {
     let panel = WebviewWindowBuilder::new(app, "panel", WebviewUrl::App("panel.html".into()))
-        .title("fishy")
+        .title("little fishy")
         .inner_size(160.0, 44.0)
         .decorations(false)
         .transparent(true)
@@ -270,45 +322,119 @@ fn build_windows(app: &AppHandle, tx: Sender<Msg>) -> tauri::Result<()> {
     Ok(())
 }
 
-/// The windows show fishy's own two pages and nothing else.
+/// The windows show fishy's own pages and nothing else.
 fn own_page(url: &tauri::Url) -> bool {
     url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost")
 }
 
 fn open_setup(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("setup") {
-        let _ = w.set_focus();
+    open_settings(app, true);
+}
+
+/// Not visible only in the start-up check.
+fn open_settings(app: &AppHandle, visible: bool) {
+    // The first window leads to the settings by itself.
+    if let Some(w) = app.get_webview_window("welcome").or_else(|| app.get_webview_window("setup")) {
+        if visible {
+            let _ = w.set_focus();
+        }
         return;
     }
+    let _ = setup_window(app, visible);
+}
+
+/// Without the title bar. Every page of the settings fits in this, with its warnings. Only what is missing at first may scroll.
+const HEIGHT: f64 = 444.0;
+
+fn setup_window(app: &AppHandle, visible: bool) -> tauri::Result<tauri::WebviewWindow> {
     // Smaller screens get a shorter window, and the page scrolls.
-    let height = app.primary_monitor().ok().flatten().map_or(812.0, |m| (m.work_area().size.height as f64 / m.scale_factor() - 40.0).clamp(400.0, 812.0));
-    if let Ok(w) = WebviewWindowBuilder::new(app, "setup", WebviewUrl::App("setup.html".into()))
-        .title("fishy")
-        .inner_size(860.0, height)
+    let height = app.primary_monitor().ok().flatten().map_or(HEIGHT, |m| (m.work_area().size.height as f64 / m.scale_factor() - 40.0).clamp(400.0, HEIGHT));
+    let w = plain_window(app, "setup", (640.0, height), visible)?;
+    let handle = app.clone();
+    // Also covers a page that is gone before it could say that recording ended.
+    w.on_window_event(move |e| {
+        if matches!(e, tauri::WindowEvent::Focused(false) | tauri::WindowEvent::Destroyed) {
+            stop_recording(&handle);
+        }
+    });
+    Ok(w)
+}
+
+/// The first start: one question, and then the settings, also for a person who closes it without an answer.
+fn welcome_window(app: &AppHandle, visible: bool) -> tauri::Result<()> {
+    let w = plain_window(app, "welcome", (360.0, 320.0), visible)?;
+    let handle = app.clone();
+    w.on_window_event(move |e| {
+        if matches!(e, tauri::WindowEvent::Destroyed) {
+            let (app, again) = (handle.clone(), handle.clone());
+            // After this event, when the window is gone from the app's list too.
+            std::thread::spawn(move || {
+                app.run_on_main_thread(move || open_settings(&again, visible))
+            });
+        }
+    });
+    Ok(())
+}
+
+/// A window of the page `label`.html, in the one colour of the page.
+fn plain_window(app: &AppHandle, label: &str, (width, height): (f64, f64), visible: bool) -> tauri::Result<tauri::WebviewWindow> {
+    let w = WebviewWindowBuilder::new(app, label, WebviewUrl::App(format!("{label}.html").into()));
+    // The page starts below the title bar. The usual style puts it underneath. The title is still there for VoiceOver and the
+    // Window menu.
+    #[cfg(target_os = "macos")]
+    let w = w.title_bar_style(tauri::TitleBarStyle::Transparent).hidden_title(true);
+    let w = w
+        .title("little fishy")
+        .inner_size(width, height)
+        .center()
         .resizable(false)
+        // Shown once the window has its colour. The page draws nothing of its own before it is ready.
+        .visible(false)
+        .focused(visible)
+        .background_color(tauri::window::Color(0, 0, 0, 0))
         .on_navigation(own_page)
-        .build()
-    {
-        let handle = app.clone();
-        // Also covers a page that is gone before it could say that recording ended.
-        w.on_window_event(move |e| {
-            if matches!(e, tauri::WindowEvent::Focused(false) | tauri::WindowEvent::Destroyed) {
-                stop_recording(&handle);
-            }
-        });
-        let _ = w.set_focus();
+        .build()?;
+    platform::plain(&w);
+    if visible {
+        w.show()?;
+        w.set_focus()?;
+    }
+    Ok(w)
+}
+
+/// The items of the menu, to name them again when the language changes.
+struct Labels {
+    all: Vec<(MenuItem<tauri::Wry>, &'static str)>,
+    teach: MenuItem<tauri::Wry>,
+    auto: CheckMenuItem<tauri::Wry>,
+}
+impl Labels {
+    fn speak(&self, mine: Lang) {
+        for (item, key) in &self.all {
+            let _ = item.set_text(text(mine, key));
+        }
+        let _ = self.auto.set_text(text(mine, "menu.auto"));
+        self.teach(mine, None);
+    }
+    /// With a name the item can be used.
+    fn teach(&self, mine: Lang, name: Option<&str>) {
+        let _ = self.teach.set_text(name.map_or(text(mine, "menu.teach").into(), |n| fill(mine, "menu.teach.one", &[("name", &shortcut::isolate(n))])));
+        let _ = self.teach.set_enabled(name.is_some());
     }
 }
 
-fn build_tray(app: &AppHandle, tx: Sender<Msg>, auto: bool) -> tauri::Result<(MenuItem<tauri::Wry>, CheckMenuItem<tauri::Wry>)> {
-    let auto = CheckMenuItem::with_id(app, "auto", "תיקון שפת מקלדת אוטומטי", true, auto, None::<&str>)?;
-    let toggle = MenuItem::with_id(app, "toggle", "הפעלה או כיבוי של התרגום", true, None::<&str>)?;
-    let restore = MenuItem::with_id(app, "restore", "החזרת הטקסט המקורי", true, None::<&str>)?;
-    let follow = MenuItem::with_id(app, "follow", "החזרת החלונית ליד הטקסט", true, None::<&str>)?;
-    let teach = MenuItem::with_id(app, "teach", "תיקון שם", false, None::<&str>)?;
-    let setup = MenuItem::with_id(app, "setup", "הגדרות", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "יציאה", true, None::<&str>)?;
+fn build_tray(app: &AppHandle, tx: Sender<Msg>, mine: Lang, auto: bool, visible: bool) -> tauri::Result<Labels> {
+    let item = |id: &str, on: bool| MenuItem::with_id(app, id, "", on, None::<&str>);
+    let auto = CheckMenuItem::with_id(app, "auto", "", true, auto, None::<&str>)?;
+    let (toggle, restore, follow) = (item("toggle", true)?, item("restore", true)?, item("follow", true)?);
+    let (teach, setup, quit) = (item("teach", false)?, item("setup", true)?, item("quit", true)?);
     let menu = Menu::with_items(app, &[&toggle, &auto, &restore, &teach, &follow, &setup, &quit])?;
+    let all = vec![(toggle, "menu.toggle"), (restore, "menu.restore"), (follow, "menu.follow"), (setup, "menu.settings"), (quit, "menu.quit")];
+    let labels = Labels { all, teach, auto };
+    labels.speak(mine);
+    if !visible {
+        return Ok(labels);
+    }
     tauri::tray::TrayIconBuilder::with_id("tray")
         .icon_templated(tauri::include_image!("icons/tray.png"))
         .menu(&menu)
@@ -322,7 +448,7 @@ fn build_tray(app: &AppHandle, tx: Sender<Msg>, auto: bool) -> tauri::Result<(Me
             }
             "auto" => {
                 let shared = app.state::<Shared>();
-                let s = shared.settings.lock().unwrap().clone();
+                let s = shared.settings.get();
                 let on = !(s.correct && s.auto);
                 let _ = shared.use_correction(Settings { correct: s.correct || on, auto: on, ..s });
             }
@@ -331,7 +457,7 @@ fn build_tray(app: &AppHandle, tx: Sender<Msg>, auto: bool) -> tauri::Result<(Me
             _ => {}
         })
         .build(app)?;
-    Ok((teach, auto))
+    Ok(labels)
 }
 
 fn bind_shortcuts(app: &AppHandle, s: &Settings, other: bool, tx: &Sender<Msg>) -> Result<(), String> {
@@ -343,10 +469,10 @@ fn bind_shortcuts(app: &AppHandle, s: &Settings, other: bool, tx: &Sender<Msg>) 
         all.push((&s.fix, Bound::Fix));
     }
     // The replace shortcut is tried here too, to say so if it is taken. `hold_approve` lets it go.
-    all.into_iter().try_for_each(|(combo, what)| bind(app, combo, what, tx))
+    all.into_iter().try_for_each(|(combo, what)| bind(app, combo, what, tx, s.mine()))
 }
 
-fn bind(app: &AppHandle, combo: &str, what: Bound, tx: &Sender<Msg>) -> Result<(), String> {
+fn bind(app: &AppHandle, combo: &str, what: Bound, tx: &Sender<Msg>, mine: Lang) -> Result<(), String> {
     let tx = tx.clone();
     let down = AtomicBool::new(false);
     // On release: by then the app underneath no longer sees the shortcut's own key. A release alone
@@ -363,8 +489,7 @@ fn bind(app: &AppHandle, combo: &str, what: Bound, tx: &Sender<Msg>) -> Result<(
         ShortcutState::Released => {}
     });
     bound.map_err(|_| {
-        let name = shortcut::isolate(&shortcut::label(combo, MAC));
-        format!("המחשב לא מאפשר את הקיצור {name}. כנראה הוא כבר תפוס. בחרו אחר.")
+        fill(mine, "keys.taken", &[("keys", &shortcut::isolate(&shortcut::label(combo, MAC)))])
     })
 }
 
@@ -375,10 +500,10 @@ fn hold_approve(app: &AppHandle, on: bool, tx: &Sender<Msg>) {
     if shared.recording.load(Ordering::Relaxed) {
         return;
     }
-    let combo = shared.settings.lock().unwrap().approve.clone();
+    let (combo, mine) = (shared.settings.get().approve.clone(), shared.mine());
     let keys = app.global_shortcut();
     match (on, keys.is_registered(combo.as_str())) {
-        (true, false) => drop(bind(app, &combo, Bound::Approve, tx)),
+        (true, false) => drop(bind(app, &combo, Bound::Approve, tx, mine)),
         (false, true) => drop(keys.unregister(combo.as_str())),
         _ => {}
     }
@@ -387,7 +512,7 @@ fn hold_approve(app: &AppHandle, on: bool, tx: &Sender<Msg>) {
 fn stop_recording(app: &AppHandle) {
     let shared = app.state::<Shared>();
     if shared.recording.swap(false, Ordering::Relaxed) {
-        let current = shared.settings.lock().unwrap().clone();
+        let current = shared.settings.get();
         let _ = bind_shortcuts(app, &current, shared.other(), &shared.tx);
     }
 }
@@ -395,7 +520,7 @@ fn stop_recording(app: &AppHandle) {
 /// Binds and saves, or goes back to the shortcuts that worked.
 fn use_shortcuts(app: &AppHandle, shared: &Shared, next: Settings) -> Result<(), String> {
     shared.recording.store(false, Ordering::Relaxed);
-    let old = shared.settings.lock().unwrap().clone();
+    let old = shared.settings.get();
     let done = bind_shortcuts(app, &next, shared.other(), &shared.tx).and_then(|()| shared.save(next));
     if done.is_err() {
         let _ = bind_shortcuts(app, &old, shared.other(), &shared.tx);
@@ -424,9 +549,10 @@ fn engine_thread(server: Arc<Server>, tx: Sender<Msg>) -> Sender<(Job, Names, Ar
     jobs
 }
 
-fn run(app: AppHandle, foreign: Lang, tone: Tone, names: Names, server: Arc<Server>, tx: Sender<Msg>, rx: Receiver<Msg>) {
+fn run(app: AppHandle, languages: (Lang, Lang), tone: Tone, names: Names, server: Arc<Server>, tx: Sender<Msg>, rx: Receiver<Msg>) {
     let native = Native::new();
-    let mut c = Controller::new(foreign, DEBOUNCE_MS);
+    let mut c = Controller::new(languages.1, DEBOUNCE_MS);
+    c.mine = languages.0;
     c.tone = tone;
     let jobs = engine_thread(server.clone(), tx.clone());
     c.names = names;
@@ -504,11 +630,13 @@ fn run(app: AppHandle, foreign: Lang, tone: Tone, names: Names, server: Arc<Serv
                     _ => None,
                 };
                 let shared = app.state::<Shared>();
-                let next = Settings { spot, ..shared.settings.lock().unwrap().clone() };
+                let next = Settings { spot, ..shared.settings.get() };
                 let _ = shared.save(next);
             }
-            Ok(Msg::Target(l)) => {
-                c.foreign = l;
+            Ok(Msg::Languages(mine, foreign)) => {
+                (c.mine, c.foreign) = (mine, foreign);
+                // A message in the language before this one.
+                note = None;
                 acts.extend(c.reset());
             }
             Ok(Msg::Tone(t)) => {
@@ -519,6 +647,7 @@ fn run(app: AppHandle, foreign: Lang, tone: Tone, names: Names, server: Arc<Serv
                 c.names = n;
                 acts.extend(c.reset());
             }
+            Ok(Msg::Ping(answer)) => drop(answer.send(())),
             Ok(Msg::Partial(t, s)) => drop(c.partial(t, &s)),
             Ok(Msg::Done(t, r)) => {
                 if c.finished(t, r) {
@@ -575,7 +704,7 @@ fn run(app: AppHandle, foreign: Lang, tone: Tone, names: Names, server: Arc<Serv
             cancel.store(true, Ordering::Relaxed);
             if let Action::Translate(job) = a {
                 // Typed on the wrong layout: first the correction, then a translation of what comes out.
-                let correct = app.state::<Shared>().settings.lock().unwrap().correct;
+                let correct = app.state::<Shared>().settings.get().correct;
                 if correct && job.from == Lang::He && layout::wrong_layout(&job.text, |t, force| platform::convert(&app, t.into(), force)) {
                     c.hold();
                     continue;
@@ -611,12 +740,12 @@ fn run(app: AppHandle, foreign: Lang, tone: Tone, names: Names, server: Arc<Serv
 
 fn sync_correction(app: &AppHandle, tx: &Sender<Msg>) {
     let shared = app.state::<Shared>();
-    let choice = shared.settings.lock().unwrap().correction();
+    let choice = shared.settings.get().correction();
     let tx = tx.clone();
     let Some(state) = platform::keep_correcting(app, choice, move || drop(tx.send(Msg::UndoFix))) else { return };
-    let changed = std::mem::replace(&mut *shared.keyboard.lock().unwrap(), state.clone()).other_running != state.other_running;
+    let changed = shared.keyboard.set(state.clone()).other_running != state.other_running;
     if changed && !shared.recording.load(Ordering::Relaxed) {
-        let s = shared.settings.lock().unwrap().clone();
+        let s = shared.settings.get();
         let _ = bind_shortcuts(app, &s, state.other_running, &shared.tx);
     }
 }
@@ -654,7 +783,7 @@ fn fix_layout(app: &AppHandle, native: &Native) -> Result<(Option<Replacement>, 
 
 /// A short message on the panel, also while translation is off.
 fn say(note: &'static str) -> View {
-    View { phase: "failed", text: String::new(), note: Some(note), rtl: true, replaceable: false, approve: String::new(), mark: None, fresh: true }
+    View { phase: "failed", text: String::new(), note: Some(note), rtl: false, replaceable: false, approve: String::new(), mark: None, fresh: true }
 }
 
 fn check_names(app: &AppHandle, c: &mut Controller) {
@@ -662,12 +791,11 @@ fn check_names(app: &AppHandle, c: &mut Controller) {
     let unknown = platform::unknown_words(app, words, from.code());
     let odd = if from == Lang::He { platform::unknown_words(app, Names::capitals(c.output()), Lang::En.code()) } else { vec![] };
     c.check_names(&unknown, &odd);
-    if let Some(u) = c.unsure().filter(|_| from == Lang::He) {
+    if let Some(u) = c.unsure().filter(|_| from == Lang::He && c.mine == Lang::He) {
         let shared = app.state::<Shared>();
         let name = if u.word.is_empty() { &u.became } else { &u.word };
-        let _ = shared.teach_item.set_text(format!("תיקון השם {}", shortcut::isolate(name)));
-        let _ = shared.teach_item.set_enabled(true);
-        *shared.guess.lock().unwrap() = Some((u.word.clone(), u.became.clone()));
+        shared.menu.teach(c.mine, Some(name));
+        shared.guess.set(Some((u.word.clone(), u.became.clone())));
     }
 }
 
@@ -692,7 +820,7 @@ fn view(app: &AppHandle, c: &Controller) -> Option<View> {
         note,
         rtl: to.rtl(),
         replaceable: c.replaceable(),
-        approve: shortcut::label(&app.state::<Shared>().settings.lock().unwrap().approve, MAC),
+        approve: shortcut::label(&app.state::<Shared>().settings.get().approve, MAC),
         mark: c.unsure().and_then(|u| u.at),
         fresh: c.output().is_empty(),
     })
@@ -717,8 +845,8 @@ fn draw(app: &AppHandle, next: Option<View>, field: Rect, shown: &mut Option<Sho
         return;
     };
     let shared = app.state::<Shared>();
-    let size = *shared.size.lock().unwrap();
-    let spot = shared.settings.lock().unwrap().spot;
+    let size = shared.size.get();
+    let spot = shared.settings.get().spot;
     let screens = screens(&panel);
     let at = match spot {
         Some(a) => fixed(a, size, &screens),
@@ -756,7 +884,7 @@ fn screens(panel: &tauri::WebviewWindow) -> Vec<Rect> {
 /// The interface measures its text and reports the size it needs.
 #[tauri::command]
 fn panel_size(width: f64, height: f64, shared: State<Shared>) {
-    *shared.size.lock().unwrap() = (width.clamp(24.0, MAX.0), height.clamp(24.0, MAX.1));
+    shared.size.set((width.clamp(24.0, MAX.0), height.clamp(24.0, MAX.1)));
 }
 
 #[tauri::command]
@@ -781,19 +909,22 @@ struct Install {
     /// For the first screen: how much there is to download.
     size: u64,
     error: Option<String>,
+    /// The same, before it is put in words.
+    #[serde(skip)]
+    failure: Option<Failure>,
 }
 
 fn gigabytes(n: u64) -> String {
-    format!("{:.1}", n as f64 / 1e9)
+    shortcut::isolate(&format!("{:.1}GB", n as f64 / 1e9))
 }
 
-fn explain(f: Failure) -> Option<String> {
+fn explain(f: &Failure, mine: Lang) -> Option<String> {
     Some(match f {
         Failure::Cancelled => return None,
-        Failure::NoSpace(n) => format!("אין מספיק מקום בדיסק. צריך {}GB פנויים בזמן ההתקנה.", gigabytes(n)),
-        Failure::Network => "ההורדה נעצרה. בדקו את החיבור לאינטרנט ונסו שוב, והיא תמשיך מאותו מקום.".into(),
-        Failure::Damaged => "הקובץ שהגיע לא תואם לקובץ המקורי, ולכן הוא נמחק. נסו שוב.".into(),
-        Failure::Disk => "לא הצלחתי לשמור את הקובץ. בדקו שיש מקום פנוי בדיסק ונסו שוב.".into(),
+        Failure::NoSpace(n) => fill(mine, "model.space", &[("size", &gigabytes(*n))]),
+        Failure::Network => text(mine, "model.network").into(),
+        Failure::Damaged => text(mine, "model.damaged").into(),
+        Failure::Disk => text(mine, "model.disk").into(),
     })
 }
 
@@ -801,7 +932,7 @@ fn explain(f: Failure) -> Option<String> {
 #[tauri::command]
 fn get_model(app: AppHandle, agreed: bool, shared: State<Shared>) -> Result<(), String> {
     if !agreed {
-        return Err("כדי להוריד את המודל צריך לאשר את תנאי השימוש שלו.".into());
+        return Err(text(shared.mine(), "model.disagree").into());
     }
     let mut now = shared.install.lock().unwrap();
     if now.stage.is_some() || shared.server.model().is_some() {
@@ -820,7 +951,7 @@ fn get_model(app: AppHandle, agreed: bool, shared: State<Shared>) -> Result<(), 
             };
             *shared.install.lock().unwrap() = Install { stage: Some(stage), done, total, ..Install::default() };
         });
-        *shared.install.lock().unwrap() = Install { error: result.err().and_then(explain), ..Install::default() };
+        *shared.install.lock().unwrap() = Install { failure: result.err(), ..Install::default() };
         shared.server.try_again();
     });
     Ok(())
@@ -837,6 +968,10 @@ struct SetupState {
     engine: bool,
     model: bool,
     install: Install,
+    /// What "my language" can be: code, and the name in that language.
+    my_languages: Vec<[&'static str; 2]>,
+    /// Whether the tone changes what is written in this pair of languages.
+    tone_matters: bool,
     /// Code and name, then a sentence about weaker quality where there is one.
     languages: Vec<Vec<&'static str>>,
     /// What to show and what a screen reader says: toggle, approve, fix, undo.
@@ -854,37 +989,95 @@ struct SetupState {
 
 #[tauri::command(async)]
 fn setup_state(shared: State<Shared>) -> SetupState {
-    let settings = shared.settings.lock().unwrap().clone();
+    let mut settings = shared.settings.get();
+    let (mine, foreign) = (settings.mine(), settings.foreign());
+    // What is in use, also when the file says something else.
+    (settings.language, settings.target) = (mine.code().into(), foreign.code().into());
+    let install = shared.install.lock().unwrap().clone();
     SetupState {
         shortcuts: [&settings.toggle, &settings.approve, &settings.fix, &settings.undo].map(|s| (shortcut::label(s, MAC), shortcut::spoken(s, MAC))),
         // Undo is taken only right after a correction.
-        warnings: [shortcut::warning(&settings.toggle, false, MAC), shortcut::warning(&settings.approve, true, MAC), shortcut::warning(&settings.fix, false, MAC), None],
+        warnings: [shortcut::warning(&settings.toggle, false, MAC, mine), shortcut::warning(&settings.approve, true, MAC, mine), shortcut::warning(&settings.fix, false, MAC, mine), None],
         live: shared.live.load(Ordering::Relaxed),
-        keyboard: shared.keyboard.lock().unwrap().clone(),
+        keyboard: shared.keyboard.get(),
         modifiers: shortcut::modifiers(MAC),
-        guess: shared.guess.lock().unwrap().clone(),
+        guess: shared.guess.get(),
         teach: shared.teach.swap(false, Ordering::Relaxed),
         trusted: Native::new().trusted(),
         engine: shared.server.ready(),
         model: shared.server.model().is_some(),
-        install: Install { size: GEMMA.size, ..shared.install.lock().unwrap().clone() },
-        languages: Lang::OFFERED.iter().map(|(l, weak)| [l.code(), l.hebrew_name()].into_iter().chain(*weak).collect()).collect(),
+        install: Install { size: GEMMA.size, error: install.failure.as_ref().and_then(|f| explain(f, mine)), ..install },
+        languages: Lang::offered(mine).map(|l| [l.code(), l.name_in(mine)].into_iter().chain(l.weakness().map(|w| text(mine, w))).collect()).collect(),
+        my_languages: texts::languages().map(|l| [l.code(), l.name_in(l)]).collect(),
+        tone_matters: engine::tone_matters(mine, foreign),
         settings,
     }
 }
 
 #[tauri::command]
 fn save_target(target: String, shared: State<Shared>) -> Result<(), String> {
-    let lang = Lang::OFFERED.iter().map(|l| l.0).find(|l| l.code() == target).ok_or("שפה לא מוכרת.")?;
-    let next = Settings { target, ..shared.settings.lock().unwrap().clone() };
+    let mine = shared.mine();
+    let foreign = Lang::offered(mine).find(|l| l.code() == target).ok_or(text(mine, "error.language"))?;
+    let next = Settings { target, ..shared.settings.get() };
     shared.save(next)?;
-    let _ = shared.tx.send(Msg::Target(lang));
+    let _ = shared.tx.send(Msg::Languages(mine, foreign));
+    Ok(())
+}
+
+#[derive(Serialize)]
+struct Texts {
+    language: &'static str,
+    texts: &'static texts::Table,
+}
+
+#[tauri::command]
+fn texts(shared: State<Shared>) -> Texts {
+    let mine = shared.mine();
+    Texts { language: mine.code(), texts: texts::table(mine) }
+}
+
+/// Everything follows at once: the texts, the menu, and what is translated into what.
+#[tauri::command]
+fn save_language(app: AppHandle, language: String, shared: State<Shared>) -> Result<(), String> {
+    let mine = texts::languages().find(|l| l.code() == language).ok_or(text(shared.mine(), "error.language"))?;
+    speak(&app, &shared, mine, shared.settings.get().in_language(mine))
+}
+
+/// The answer in the first window. Where nothing was saved yet, the language to translate into starts as if the computer
+/// were in the chosen one. Otherwise it follows the same rules as in the settings.
+#[tauri::command]
+fn choose_language(app: AppHandle, language: String, shared: State<Shared>) -> Result<(), String> {
+    let now = shared.settings.get();
+    if !shared.first || shared.file.exists() {
+        return save_language(app.clone(), language, app.state());
+    }
+    let mine = texts::languages().find(|l| l.code() == language).ok_or(text(now.mine(), "error.language"))?;
+    let Settings { language, target, .. } = Settings::first(Some(mine.code()));
+    speak(&app, &shared, mine, Settings { language, target, ..now })
+}
+
+/// Really closes the window, so that the fish is not drawn any more. That opens the settings.
+#[tauri::command]
+fn welcome_done(app: AppHandle) {
+    if let Some(w) = app.get_webview_window("welcome") {
+        let _ = w.close();
+    }
+}
+
+fn speak(app: &AppHandle, shared: &Shared, mine: Lang, next: Settings) -> Result<(), String> {
+    let foreign = next.foreign();
+    shared.save(next)?;
+    shared.guess.set(None);
+    shared.menu.speak(mine);
+    let _ = shared.tx.send(Msg::Languages(mine, foreign));
+    let _ = shared.tx.send(Msg::Correction);
+    let _ = app.emit("texts", ());
     Ok(())
 }
 
 #[tauri::command]
 fn save_tone(tone: String, shared: State<Shared>) -> Result<(), String> {
-    let next = Settings { tone, ..shared.settings.lock().unwrap().clone() };
+    let next = Settings { tone, ..shared.settings.get() };
     let tone = Tone::from_name(&next.tone);
     shared.save(next)?;
     let _ = shared.tx.send(Msg::Tone(tone));
@@ -898,7 +1091,7 @@ fn toggle_live(shared: State<Shared>) {
 
 #[tauri::command]
 fn save_correction(app: AppHandle, correct: bool, auto: bool, words: usize, pair: Option<String>, shared: State<Shared>) -> Result<(), String> {
-    let old = shared.settings.lock().unwrap().clone();
+    let old = shared.settings.get();
     let rebind = old.correct != correct;
     let next = Settings { correct, auto, words: words.clamp(1, 6), pair, ..old };
     shared.use_correction(next.clone())?;
@@ -906,7 +1099,7 @@ fn save_correction(app: AppHandle, correct: bool, auto: bool, words: usize, pair
 }
 
 fn use_names(shared: &Shared, names: Vec<(String, String)>) -> Result<(), String> {
-    let next = Settings { names, ..shared.settings.lock().unwrap().clone() };
+    let next = Settings { names, ..shared.settings.get() };
     let list = Names::new(&next.names);
     shared.save(next)?;
     let _ = shared.tx.send(Msg::Names(list));
@@ -915,31 +1108,22 @@ fn use_names(shared: &Shared, names: Vec<(String, String)>) -> Result<(), String
 
 #[tauri::command]
 fn add_name(he: String, en: String, shared: State<Shared>) -> Result<(), String> {
-    let clean = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-    let (he, en) = (clean(&he), clean(&en));
-    let hebrew = |s: &str| s.chars().any(|c| ('א'..='ת').contains(&c));
-    if !hebrew(&he) || he.chars().count() < 2 || he.chars().count() > 40 {
-        return Err("בשדה הראשון כותבים את השם בעברית, לפחות שתי אותיות.".into());
-    }
-    if !en.chars().any(char::is_alphanumeric) || hebrew(&en) || en.chars().count() > 40 {
-        return Err("בשדה השני כותבים איך השם ייראה בתרגום.".into());
-    }
-    let mut names = shared.settings.lock().unwrap().names.clone();
+    let mine = shared.mine();
+    let (he, en) = names::saved(mine, &he, &en).map_err(|key| text(mine, key))?;
+    let mut names = shared.settings.get().names.clone();
     names.retain(|n| n.0 != he);
     names.insert(0, (he.clone(), en));
     use_names(&shared, names)?;
-    let mut guess = shared.guess.lock().unwrap();
-    if guess.as_ref().is_some_and(|g| g.0 == he) {
-        *guess = None;
-        let _ = shared.teach_item.set_text("תיקון שם");
-        let _ = shared.teach_item.set_enabled(false);
+    if shared.guess.get().is_some_and(|g| g.0 == he) {
+        shared.guess.set(None);
+        shared.menu.teach(mine, None);
     }
     Ok(())
 }
 
 #[tauri::command]
 fn remove_name(he: String, shared: State<Shared>) -> Result<(), String> {
-    let mut names = shared.settings.lock().unwrap().names.clone();
+    let mut names = shared.settings.get().names.clone();
     names.retain(|n| n.0 != he);
     use_names(&shared, names)
 }
@@ -957,11 +1141,12 @@ fn record(app: AppHandle, on: bool, shared: State<Shared>) {
 
 #[tauri::command]
 fn save_shortcut(app: AppHandle, which: String, keys: String, shared: State<Shared>) -> Result<(), String> {
-    let mut next = shared.settings.lock().unwrap().clone();
+    let mut next = shared.settings.get();
+    let mine = next.mine();
     let all = [("toggle", &next.toggle), ("approve", &next.approve), ("fix", &next.fix), ("undo", &next.undo)];
     let others: Vec<&str> = all.iter().filter(|a| a.0 != which).map(|a| a.1.as_str()).collect();
-    match shortcut::accept(&keys, &others, which == "undo", MAC) {
-        Ok(s) => *next.shortcut(&which).ok_or("קיצור לא מוכר.")? = s.stored(),
+    match shortcut::accept(&keys, &others, which == "undo", MAC, mine) {
+        Ok(s) => *next.shortcut(&which).ok_or(text(mine, "keys.unknown"))? = s.stored(),
         Err(e) => {
             stop_recording(&app);
             return Err(e);
@@ -973,6 +1158,41 @@ fn save_shortcut(app: AppHandle, which: String, keys: String, shared: State<Shar
 #[tauri::command]
 fn reset_shortcuts(app: AppHandle, shared: State<Shared>) -> Result<(), String> {
     let d = Settings::default();
-    let next = Settings { toggle: d.toggle, approve: d.approve, fix: d.fix, undo: d.undo, ..shared.settings.lock().unwrap().clone() };
+    let next = Settings { toggle: d.toggle, approve: d.approve, fix: d.fix, undo: d.undo, ..shared.settings.get() };
     use_shortcuts(&app, &shared, next)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn my_language() {
+        let read = |t: &str| serde_json::from_str::<Settings>(t).unwrap();
+        // Someone who already uses it sees no change.
+        let old = read(r#"{"target":"es","tone":"casual"}"#);
+        assert_eq!((old.mine(), old.foreign()), (Lang::He, Lang::Es));
+        // Edited by hand: never into the person's own language.
+        for (file, mine, foreign) in [
+            (r#"{"language":"en","target":"en"}"#, Lang::En, Lang::He),
+            (r#"{"language":"he","target":"he"}"#, Lang::He, Lang::En),
+            (r#"{"language":"xx","target":"xx"}"#, Lang::En, Lang::He),
+            (r#"{"language":"en","target":"fr"}"#, Lang::En, Lang::Fr),
+            // Not offered from Hebrew.
+            (r#"{"language":"he","target":"fr"}"#, Lang::He, Lang::En),
+        ] {
+            assert_eq!((read(file).mine(), read(file).foreign()), (mine, foreign), "{file}");
+        }
+        for (computer, mine, foreign) in [(Some("he-IL"), Lang::He, Lang::En), (Some("iw"), Lang::He, Lang::En), (Some("en-GB"), Lang::En, Lang::Es), (Some("fr-FR"), Lang::En, Lang::Es), (None, Lang::En, Lang::Es)] {
+            let s = Settings::first(computer);
+            assert_eq!((s.mine(), s.foreign()), (mine, foreign), "{computer:?}");
+        }
+        let s = Settings::default().in_language(Lang::En);
+        assert_eq!((s.language.as_str(), s.target.as_str()), ("en", "he"));
+        assert_eq!(s.in_language(Lang::He).target, "en");
+        assert_eq!(old.clone().in_language(Lang::En).target, "es");
+        // French is offered from English only, so it does not stay when the language changes.
+        let french = read(r#"{"language":"en","target":"fr"}"#);
+        assert_eq!(french.in_language(Lang::He).target, "en");
+    }
 }

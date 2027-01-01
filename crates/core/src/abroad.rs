@@ -53,6 +53,18 @@ pub fn source(text: &str, chosen: Lang) -> Lang {
     }
 }
 
+/// Whether a text is English, for someone who writes in it. Typing in another language is not shown.
+pub fn english(text: &str) -> bool {
+    let (mut latin, mut other) = (0, 0);
+    for c in text.chars().filter(|c| c.is_alphabetic()) {
+        if c.is_ascii() || ('\u{c0}'..='\u{24f}').contains(&c) { latin += 1 } else { other += 1 }
+    }
+    let words: Vec<&str> = text.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric())).filter(|w| !w.is_empty()).collect();
+    let own = words.iter().filter(|w| speech::chat(w)).count();
+    let best = LATIN.iter().map(|l| words.iter().filter(|w| common(l.1, w)).count() + 2 * text.contains(['¿', '¡', 'ß', 'ñ', 'ã', 'õ']) as usize).max().unwrap_or(0);
+    latin > other && best <= own
+}
+
 /// Sunday to Saturday, as the engine is told them.
 pub fn days(l: Lang) -> [&'static str; 7] {
     match l {
@@ -85,7 +97,7 @@ fn told(l: Lang) -> &'static [Regex; 10] {
     fn all(p: [&str; 10]) -> [Regex; 10] {
         p.map(|p| Regex::new(&format!("(?i){p}")).unwrap())
     }
-    static T: LazyLock<[[Regex; 10]; 7]> = LazyLock::new(|| {
+    static T: LazyLock<[[Regex; 10]; 8]> = LazyLock::new(|| {
         [
             all([r"\bdomingos?\b", r"\blunes\b", r"\bmartes\b", r"\bmi[eé]rcoles\b", r"\bjueves\b", r"\bviernes\b", "pasado mañana", "anteayer|antier|antes de ayer|hace (dos|2) días", "45|cuarenta y cinco|tres cuartos", r"\b15\b|quince|cuarto"]),
             all([r"\bdimanches?\b", r"\blundis?\b", r"\bmardis?\b", r"\bmercredis?\b", r"\bjeudis?\b", r"\bvendredis?\b", "après-demain|surlendemain", "avant-hier|il y a (deux|2) jours", "45|quarante-cinq|trois quarts", r"\b15\b|quinze|quart"]),
@@ -96,6 +108,7 @@ fn told(l: Lang) -> &'static [Regex; 10] {
             all([r"\bвоскресен", r"\bпонедельник", r"\bвторник", r"\bсред(а|у|ы|е|ой|ам)\b", r"\bчетверг", r"\bпятниц", "послезавтра", "позавчера|(два|2) дня назад", "45|сорок пять|три четверти|без четверти", r"\b15\b|пятнадцать|четверть"]),
             // "اثنين" alone is "two", and "أحد" alone is "someone".
             all(["(ال|لل)[أا]حد", "(ال|لل)[اإ]?[ثت]نين", "[ثت]لا[ثت]ا", "[أا]ربعا", "خميس", "(ال|لل)جمع[ةه]", "بعد (غد|بكر)|بعد ال?غد", "[أا]ول (من )?([أا]مس|[اإ]مبارح)|(قبل|منذ) يومين", "45|خمسة? و ?[أا]ربع|[ثت]لا[ثت]ة? [أا]رباع", r"\b15\b|ربع|خمسة? ?عشر"]),
+            all([r"\bsundays?\b", r"\bmondays?\b", r"\btuesdays?\b", r"\bwednesdays?\b", r"\bthursdays?\b", r"\bfridays?\b", "day after tomorrow", "day before yesterday|(two|2) days ago", "45|forty.five|three.quarters", r"\b15\b|fifteen|quarter"]),
         ]
     });
     let i = match l {
@@ -106,7 +119,8 @@ fn told(l: Lang) -> &'static [Regex; 10] {
         Lang::Pt => 4,
         Lang::Ru => 5,
         Lang::Ar => 6,
-        Lang::En | Lang::He => unreachable!("they have their own rules"),
+        Lang::En => 7,
+        Lang::He => unreachable!("it has its own rules"),
     };
     &T[i]
 }
@@ -189,7 +203,7 @@ pub fn numbers(text: &str) -> Vec<String> {
 }
 
 const SHEKEL: &str = r#"₪|shek|schek|shequel|s[eé]quel|chekel|\bsiclos?\b|\bsicli\b|\bnis\b|\bils\b|шекел|شي[كق]ل|شوا[كق]ل|שקל|ש["״]ח\b"#;
-const DOLLAR: &str = r"\$|d[oó]l+ar|доллар|бакс|دولار|\busd\b|דולר";
+const DOLLAR: &str = r"\$|d[oó]l+ar|доллар|бакс|دولار|\busd\b|\bbucks?\b|דולר";
 const EURO: &str = r"€|\beuros?\b|\beur\b|евро|يورو|[أا]ورو|יורו|אירו";
 
 /// Shekels, dollars and euros in a text of any language here.

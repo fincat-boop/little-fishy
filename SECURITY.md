@@ -15,6 +15,8 @@ Only the latest version gets fixes. This is a small project without a promised r
   a fixed address over https, and the file is used only if its SHA-256 hash is the one in
   `crates/core/src/model.rs`.
 - **Writing in the wrong place.** Text is replaced only if the field still holds exactly what was translated.
+- **The last words you typed**, while layout correction is on, so that it can rewrite them. They are kept in memory only,
+  never in a file, and forgotten at a click, an arrow key, Return or a shortcut.
 - **Password fields.** They are not read, and macOS does not deliver key presses from them.
 
 ## What it does not defend against

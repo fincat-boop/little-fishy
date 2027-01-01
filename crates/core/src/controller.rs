@@ -42,12 +42,19 @@ struct Subject {
 }
 
 impl Subject {
+    fn hebrew(&self) -> bool {
+        self.from == Lang::He || self.to == Lang::He
+    }
     fn foreign(&self) -> Lang {
         if self.from == Lang::He { self.to } else { self.from }
     }
     /// The marks compare the sounds of Hebrew and Latin letters, and take capitals for names.
     fn names_can_be_judged(&self) -> bool {
-        self.foreign() == Lang::En
+        self.hebrew() && self.foreign() == Lang::En
+    }
+    /// From English to other Latin letters a name stays exactly as it is.
+    fn names_stay(&self) -> bool {
+        self.from == Lang::En && self.to.latin()
     }
 }
 
@@ -104,6 +111,9 @@ pub struct Replacement {
 
 pub struct Controller {
     pub live: bool,
+    /// The language that the person writes in and reads replies in.
+    pub mine: Lang,
+    /// The language to translate into. Never the same one.
     pub foreign: Lang,
     pub tone: Tone,
     debounce_ms: u64,
@@ -129,6 +139,7 @@ impl Controller {
     pub fn new(foreign: Lang, debounce_ms: u64) -> Self {
         Controller {
             live: false,
+            mine: Lang::He,
             foreign,
             tone: Tone::default(),
             debounce_ms,
@@ -169,6 +180,7 @@ impl Controller {
     /// Words for the dictionary, once a translation is ready.
     pub fn candidates(&self) -> (Vec<String>, Lang) {
         match self.subject.as_ref().filter(|_| self.phase == Phase::Ready) {
+            Some(s) if s.names_stay() => (Names::in_english(&s.source), s.from),
             Some(s) if s.names_can_be_judged() => (self.names.fitting(s.foreign()).candidates(&s.source, s.from), s.from),
             Some(s) => (vec![], s.from),
             None => (vec![], Lang::He),
@@ -178,7 +190,11 @@ impl Controller {
     /// translation that the English one does not.
     pub fn check_names(&mut self, unknown: &[String], odd: &[String]) {
         let Some(s) = self.subject.as_ref().filter(|_| self.phase == Phase::Ready) else { return };
-        if s.names_can_be_judged() {
+        if s.names_stay() {
+            // A plural or a possessive ending may go, so the name itself is enough.
+            let gone = unknown.iter().find(|w| !self.output.contains(w.trim_end_matches("'s").trim_end_matches("’s")));
+            self.unsure = gone.map(|w| Unsure { word: w.clone(), became: String::new(), at: None });
+        } else if s.names_can_be_judged() {
             self.unsure = self.names.fitting(s.foreign()).unsure(&s.source, &self.output, s.from, unknown, odd);
         }
     }
@@ -226,9 +242,15 @@ impl Controller {
             return None;
         };
         let source = slice(&f.text, range)?.to_string();
-        // Text without a Hebrew letter is only for reading, and only when it was selected on purpose.
-        if f.selection.len == 0 && !source.chars().any(|c| ('א'..='ת').contains(&c)) {
-            return None;
+        // Text in another language is only for reading, and only when it was selected on purpose.
+        if f.selection.len == 0 {
+            let own = match self.mine {
+                Lang::He => source.chars().any(|c| ('א'..='ת').contains(&c)),
+                _ => !f.code_app && abroad::english(&speech::words_only(&source)) && speech::typed_english(&f.text, range),
+            };
+            if !own {
+                return None;
+            }
         }
         let language = match (f.code_app, f.selection.len > 0) {
             (true, false) => false,
@@ -247,10 +269,13 @@ impl Controller {
                 return None;
             }
         }
-        let (from, to) = match hebrew {
-            true => (Lang::He, self.foreign),
-            false => (abroad::source(&speech::words_only(&start), self.foreign), Lang::He),
+        let from = match hebrew {
+            true => Lang::He,
+            // What is typed was found to be English above.
+            false if self.mine == Lang::En && f.selection.len == 0 => Lang::En,
+            false => abroad::source(&speech::words_only(&start), self.foreign),
         };
+        let to = if from == self.mine { self.foreign } else { self.mine };
         Some(Subject {
             field: f.id,
             range,
@@ -325,9 +350,9 @@ impl Controller {
                 if let Some(s) = &self.subject {
                     let names = self.names.fitting(s.foreign());
                     let output = names.hidden(&s.source, &self.output);
-                    self.doubt = if s.foreign() == Lang::En { facts::differ(&s.source, &output) } else { facts::differ_abroad(&s.source, &output, s.from, s.to) };
+                    self.doubt = facts::doubt(&s.source, if s.hebrew() { &output } else { &self.output }, s.from, s.to);
                     // In other letters a name may rightly be written another way.
-                    self.lost = s.foreign().latin() && names.lost(&s.source, &self.output, s.from);
+                    self.lost = s.foreign().latin() && (s.hebrew() || s.to.latin()) && names.lost(&s.source, &self.output, s.from) || !s.hebrew() && s.from == Lang::En && names.missing(&s.source, &self.output);
                 }
                 self.unsure = None;
                 self.phase = Phase::Ready;
@@ -649,5 +674,70 @@ mod tests {
         c.tick(20, &long);
         assert!(job(c.tick(400, &long)).is_none());
         assert_eq!(c.phase(), &Phase::Failed(Problem::TooLong));
+    }
+
+    fn from_english(foreign: Lang) -> Controller {
+        let mut c = Controller::new(foreign, 350);
+        c.mine = Lang::En;
+        c.set_live(true);
+        c
+    }
+
+    #[test]
+    fn writing_in_english() {
+        let mut c = from_english(Lang::Es);
+        let text = "See you on Monday at 3pm";
+        let f = field(text);
+        let j = ready(&mut c, &f, "Nos vemos el lunes a las 15:00");
+        assert_eq!((j.from, j.to, j.text.as_str()), (Lang::En, Lang::Es, text));
+        assert!(c.replaceable() && !c.doubt() && c.approve(&f).is_ok());
+        // What was sent and what came back, selected.
+        for (text, from, to) in [("Nos vemos el lunes, ¿qué tal?", Lang::Es, Lang::En), ("נתראה ביום שני, מה שלומך?", Lang::He, Lang::En), ("See you on Monday, how are you?", Lang::En, Lang::Es)] {
+            let mut c = from_english(Lang::Es);
+            let f = at(2, text, Range { start: 0, len: len16(text) }, false);
+            c.tick(0, &f);
+            let j = job(c.tick(400, &f)).unwrap_or_else(|| panic!("{text}"));
+            assert_eq!((j.from, j.to), (from, to), "{text}");
+        }
+        // Typed in another language: that is not what the person writes.
+        for text in ["Nos vemos el lunes, ¿qué tal?", "נתראה ביום שני, מה שלומך?", "select name from users where", "git push origin main", "Dan Levi"] {
+            let mut c = from_english(Lang::Es);
+            c.tick(0, &field(text));
+            assert!(job(c.tick(400, &field(text))).is_none(), "{text}");
+        }
+        // For someone who writes in Hebrew nothing changed.
+        let mut c = live();
+        c.tick(0, &field("See you on Monday"));
+        assert!(job(c.tick(400, &field("See you on Monday"))).is_none());
+    }
+
+    #[test]
+    fn a_slip_from_english_is_noticed() {
+        let mut c = from_english(Lang::Es);
+        ready(&mut c, &field("See you on Monday at 3pm"), "Nos vemos el martes a las 3");
+        assert!(c.doubt());
+        let mut c = from_english(Lang::Es);
+        ready(&mut c, &field("Please ask Yaron about the invoice"), "Pregúntale a Aarón por la factura");
+        assert_eq!(c.candidates().0, ["Yaron"]);
+        c.check_names(&["Yaron".into()], &[]);
+        assert!(c.name_doubt());
+        // Code inside a message stays, or it cannot be used.
+        let mut c = from_english(Lang::De);
+        let f = field("Can you rename user_id to account_id please?");
+        ready(&mut c, &f, "Kannst du Benutzer-ID bitte in account_id umbenennen?");
+        assert!(c.broken() && matches!(c.approve(&f), Err(Refusal::CodeChanged)));
+    }
+
+    #[test]
+    fn a_message_that_became_a_query_is_not_replaced() {
+        let mut c = from_english(Lang::Es);
+        ready(&mut c, &field("Select the one you like"), "Elige el que más te guste");
+        let now = field("select name from users where id = 5");
+        assert!(c.approve(&now).is_err());
+        let Focus::Field(mut f) = field("Can you check the order and tell me?") else { unreachable!() };
+        f.code_app = true;
+        let f = Focus::Field(f);
+        c.tick(1000, &f);
+        assert!(job(c.tick(2000, &f)).is_none());
     }
 }

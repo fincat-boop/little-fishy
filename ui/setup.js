@@ -1,23 +1,53 @@
 const $ = (id) => document.getElementById(id);
 const invoke = window.__TAURI__?.core.invoke ?? (async () => null);
-const NAMES = { toggle: "הפעלת התרגום", approve: "החלפה בתרגום", fix: "תיקון שפה עכשיו", undo: "ביטול תיקון" };
-const KEYS = Object.keys(NAMES);
+const KEYS = ["toggle", "approve", "fix", "undo"];
 const HELD = { Control: 0, Alt: 1, Shift: 2, Meta: 3 };
 const STORED = ["Ctrl", "Alt", "Shift", "Super"];
 // "How are you?" in each target language, for the example line.
-const SAMPLE = { en: "How are you?", es: "¿Cómo estás?", fr: "Comment ça va ?", ru: "Как дела?", ar: "كيف حالك؟", de: "Wie geht's?", pt: "Como vai?", it: "Come stai?" };
-let loaded = false, symbols = ["⌃", "⌥", "⇧", "⌘"];
+const SAMPLE = { he: "מה שלומך?", en: "How are you?", es: "¿Cómo estás?", fr: "Comment ça va ?", ru: "Как дела?", ar: "كيف حالك؟", de: "Wie geht's?", pt: "Como vai?", it: "Come stai?" };
+let symbols = ["⌃", "⌥", "⇧", "⌘"];
 // The button that is recording, and the key whose release must not press that button again.
 let recording = null, spent = null;
 
+// The texts of "my language", from texts/. A text may have {places} to fill.
+let texts = null, mine = "";
+const t = (key, values = {}) => (texts[key] ?? "").replace(/\{(\w+)\}/g, (all, name) => values[name] ?? all);
+// Keys and names keep their own direction inside a sentence.
+const apart = (text) => `\u2066${text}\u2069`;
+async function speak(language) {
+  ({ texts } = await invoke("texts"));
+  mine = language;
+  document.documentElement.lang = mine;
+  document.documentElement.dir = mine === "he" ? "rtl" : "ltr";
+  for (const e of document.querySelectorAll("[data-t]")) e.textContent = t(e.dataset.t);
+  for (const a of ["aria-label", "placeholder"]) for (const e of document.querySelectorAll(`[data-t-${a}]`)) e.setAttribute(a, t(e.getAttribute(`data-t-${a}`)));
+  for (const e of document.querySelectorAll(".switch")) Object.assign(e.dataset, { on: t("on"), off: t("off") });
+  // What is built below is built again.
+  $("words").replaceChildren();
+  listed = offered = paired = targets = "";
+}
+
+/// Replaces the choices only when they changed: an open list would close.
+function options(select, all, seen) {
+  const key = JSON.stringify(all);
+  if (key !== seen) select.replaceChildren(...all.map(([code, name]) => new Option(name, code)));
+  return key;
+}
+
+let moved = "", targets = "", owns = "", turn = 0;
 async function refresh() {
-  const s = await invoke("setup_state");
+  const own = ++turn, s = await invoke("setup_state");
   if (!s) return;
+  if (s.language !== mine) await speak(s.language);
+  // A newer answer is on its way, or already here.
+  if (own !== turn) return;
+  owns = options($("mine"), s.my_languages, owns);
+  $("mine").value = mine;
   $("permission").hidden = s.trusted;
   $("granted").hidden = !s.trusted;
-  $("engine").textContent = s.engine ? "פועל" : "לא פועל";
+  $("engine").textContent = t(s.engine ? "engine.on" : "engine.off");
   $("engine").classList.toggle("off", !s.engine);
-  $("engine-note").textContent = s.engine ? "" : s.model ? "המודל עוד נטען, או שהטעינה נכשלה." : "המודל עוד לא הותקן. אפשר להוריד אותו למעלה.";
+  $("engine-note").textContent = s.engine ? "" : t(s.model ? "engine.loading" : "engine.none");
   model(s);
   symbols = s.modifiers;
   KEYS.forEach((id, i) => {
@@ -26,46 +56,48 @@ async function refresh() {
     if (recording === $(id)) return;
     // New text in the middle of a click would swallow the click.
     if ($(id).textContent !== label) $(id).textContent = label;
-    $(id).setAttribute("aria-label", `${NAMES[id]}: ${spoken}. לחצו לשינוי`);
+    $(id).setAttribute("aria-label", t("keys.change", { name: t(`keys.${id}`), keys: spoken }));
   });
   $("live").checked = s.live;
   correction(s);
   names(s.names);
   teach(s.guess, s.teach);
-  if (!loaded) $("target").replaceChildren(...s.languages.map(([code, name]) => new Option(name, code, false, code === s.target)));
-  loaded = true;
-  $("sample").textContent = SAMPLE[$("target").value] ?? "";
+  targets = options($("target"), s.languages, targets);
+  $("target").value = s.target;
+  $("sample").textContent = SAMPLE[s.target] ?? "";
   $("sample").parentElement.hidden = !$("sample").textContent;
-  $("tone-row").hidden = $("target").value !== "en";
-  const tone = s.tone in TONES ? s.tone : "professional";
+  $("tone-row").hidden = !s.tone_matters;
+  const tone = s.tone === "casual" ? "casual" : "professional";
   $("tone").querySelector(`[value="${tone}"]`).checked = true;
-  $("tone-note").textContent = TONES[tone];
+  $("tone-note").textContent = t(`tone.${tone}.note`);
   // A language may carry a third value: a short warning about its quality.
-  const [, name, weak] = s.languages.find(([code]) => code === $("target").value) ?? [, "השפה הזאת"];
-  $("target-note").textContent = `הודעה ב${name} שתסמנו תופיע בחלונית בעברית.${weak ? ` ${weak}` : ""}`;
+  const [, name, weak] = s.languages.find(([code]) => code === s.target) ?? [];
+  $("target-note").textContent = weak || t("target.note", { name });
+  $("mine-note").textContent = moved === `${mine} ${s.target}` ? t("mine.target", { name }) : t("mineNote");
 }
 
-const gb = (n) => (n / 1e9).toFixed(1);
+const gb = (n) => `${(n / 1e9).toFixed(1)}GB`;
 let getting = false;
 function model(s) {
   const { stage, done, total, size, error } = s.install;
   getting = !!stage;
   $("model").hidden = s.model;
-  $("model-size").textContent = `${gb(size)}GB`;
+  $("model-size").textContent = gb(size);
   $("terms").hidden = getting;
   $("going").hidden = !getting;
   $("bar").value = total ? done / total : 0;
-  $("stage").textContent = { downloading: `יורד: ${gb(done)} מתוך ${gb(total)}GB`, checking: "בודק שהקובץ זהה למקור", preparing: "מכין את המודל לעבודה" }[stage] ?? "";
+  $("stage").textContent = stage ? t(`model.${stage}`, { done: apart(gb(done)), total: apart(gb(total)) }) : "";
   if ($("model-error").textContent !== (error ?? "")) $("model-error").textContent = error ?? "";
-  $("get").textContent = getting ? "עצירה" : error ? "לנסות שוב" : "להורדה";
+  $("get").textContent = t(getting ? "model.stop" : error ? "model.again" : "get");
   $("get").disabled = !getting && !$("agree").checked;
 }
 
-const TONES = { professional: "ברור ואדיב, בלי סלנג. מתאים ללקוחות ולעבודה.", casual: "כמו הודעה לחבר, גם עם סלנג." };
-const count = (n) => (n === 1 ? "מילה אחת" : `${n} מילים`);
+const count = (n) => t(n === 1 ? "words.one" : "words.many", { n });
 let chosen = null, paired = "";
 function correction(s) {
-  const k = s.keyboard, undo = `\u2066${s.shortcuts[3][0]}\u2069`;
+  const k = s.keyboard;
+  // With no fitting pair of keyboards, this half shrinks to one calm line.
+  document.querySelector("main").classList.toggle("solo", !k.pairs.length);
   chosen = { correct: s.correct, auto: s.auto, words: s.words, pair: s.pair };
   $("correct").checked = s.correct;
   $("auto").checked = s.auto;
@@ -79,21 +111,13 @@ function correction(s) {
     return label;
   }));
   $("words").querySelector(`[value="${s.words}"]`).checked = true;
-  const stopped = k.other_running
-    ? "כבוי כרגע, כי האפליקציה \"מתקן שפה\" פתוחה והתיקון היה קורה פעמיים. כשתסגרו אותה, הוא יתחיל לפעול כאן."
-    : !k.pairs.length
-      ? "צריך שתי מקלדות, למשל עברית ואנגלית. מוסיפים אותן בהגדרות המערכת, תחת מקלדת."
-      : !k.reliable
-        ? "לא פועל, כי במחשב חסר מילון לאחת השפות. התיקון בקיצור כן פועל."
-        : "";
+  const stopped = k.other_running ? "auto.other" : k.pairs.length && !k.reliable ? "auto.dictionary" : "";
   $("auto-note").classList.toggle("stopped", !!stopped && s.correct && s.auto);
-  $("auto-note").textContent = stopped || `הטקסט משתנה בלי לשאול, וגם שפת המקלדת מתחלפת. ${undo} מיד אחרי זה מבטל. לא פועל בעורכי קוד, בטרמינל ובשדות סיסמה. המילים האחרונות נשמרות רק בזיכרון.`;
-  $("fix-note").textContent = s.correct ? "את הטקסט המסומן, או את הפסקה שהסמן בה." : "לא פועל כשתיקון שפת המקלדת כבוי.";
-  $("words-note").textContent = s.words === 1
-    ? "מתקן כבר אחרי מילה אחת בשפה הלא נכונה. הכי מהיר, אבל עלול לטעות בקיצורים ובשמות."
-    : `מתקן אחרי ${count(s.words)} ברצף בשפה הלא נכונה. פחות מילים: מהיר יותר, וטועה יותר.`;
+  $("auto-note").textContent = stopped ? t(stopped) : t("auto.note", { undo: apart(s.shortcuts[3][0]) });
+  $("fix-note").textContent = s.correct ? "" : t("fix.off");
+  $("words-note").textContent = s.words === 1 ? t("words.note.one") : t("words.note.many");
   $("pair-row").hidden = k.pairs.length < 2;
-  if (paired !== (paired = JSON.stringify(k.pairs))) $("pair").replaceChildren(...k.pairs.map(([id, name]) => new Option(name, id)));
+  paired = options($("pair"), k.pairs, paired);
   $("pair").value = k.pair;
 }
 const choose = (change) => send("save_correction", { ...chosen, ...change });
@@ -102,14 +126,15 @@ let listed = "", offered = "";
 function names(all) {
   if (listed === (listed = JSON.stringify(all))) return;
   $("names").replaceChildren(...all.map(([he, en]) => {
+    // Kept with the Hebrew first, and shown with the person's own way first.
+    const [own, other] = mine !== "he" && /[א-ת]/.test(he) ? [en, he] : [he, en];
     const row = document.createElement("li"), a = document.createElement("span"), b = document.createElement("span"), out = document.createElement("button");
-    a.textContent = he;
-    b.textContent = en;
-    b.dir = "ltr";
-    b.style.textAlign = "right";
+    a.textContent = own;
+    b.textContent = other;
+    a.dir = b.dir = "auto";
     out.className = "quiet";
-    out.textContent = "הסרה";
-    out.setAttribute("aria-label", `הסרת השם ${he}`);
+    out.textContent = t("names.remove");
+    out.setAttribute("aria-label", t("names.remove.one", { name: own }));
     out.onclick = () => send("remove_name", { he });
     row.append(a, b, out);
     return row;
@@ -123,10 +148,10 @@ function teach(guess, asked) {
     offered = key;
     $("name-he").value = guess[0];
     if (asked) $("name-en").value = "";
-    $("name-en").placeholder = guess[1] ? `\u2067במקום ${guess[1]}\u2069` : "בתרגום";
+    $("name-en").placeholder = guess[1] ? t("names.instead", { name: apart(guess[1]) }) : t("nameTo");
   }
   if (!asked) return;
-  $("name-form").scrollIntoView({ block: "center" });
+  $("tab-names").checked = true;
   (guess?.[0] ? $("name-en") : $("name-he")).focus();
 }
 
@@ -150,8 +175,8 @@ function start(button) {
   // Safari's engine does not focus a button on a click.
   button.focus();
   held([]);
-  button.setAttribute("aria-label", `${NAMES[button.id]}: לחצו על המקשים`);
-  $("said").textContent = "לחצו על המקשים. Escape מבטל.";
+  button.setAttribute("aria-label", t("keys.press.one", { name: t(`keys.${button.id}`) }));
+  $("said").textContent = t("keys.cancel");
   invoke("record", { on: true });
 }
 
@@ -171,7 +196,7 @@ function cancel() {
 
 function held(on) {
   recording.classList.toggle("wait", !on.length);
-  recording.textContent = on.length ? on.map((i) => symbols[i]).join(symbols[0].length > 1 ? "+" : "") : "לחצו על המקשים";
+  recording.textContent = on.length ? on.map((i) => symbols[i]).join(symbols[0].length > 1 ? "+" : "") : t("keys.press");
 }
 
 const pressed = (e) => [e.ctrlKey, e.altKey, e.shiftKey, e.metaKey].flatMap((on, i) => (on ? [i] : []));
@@ -219,9 +244,9 @@ $("name-form").onsubmit = async (e) => {
   e.preventDefault();
   if (!(await send("add_name", { he: $("name-he").value, en: $("name-en").value }))) return;
   $("name-he").value = $("name-en").value = "";
-  $("name-en").placeholder = "בתרגום";
+  $("name-en").placeholder = t("nameTo");
   $("name-he").focus();
-  $("said").textContent = "השם נוסף";
+  $("said").textContent = t("names.added");
 };
 $("get").onclick = () => (getting ? send("stop_model") : send("get_model", { agreed: $("agree").checked }));
 $("agree").onchange = () => ($("get").disabled = !getting && !$("agree").checked);
@@ -235,16 +260,27 @@ $("correct").onchange = (e) => choose({ correct: e.target.checked });
 $("auto").onchange = (e) => choose({ auto: e.target.checked });
 $("words").onchange = (e) => choose({ words: Number(e.target.value) });
 // WebKit moves the choice the wrong way in a row that runs from right to left.
-$("words").onkeydown = (e) => {
-  const words = chosen.words + ({ ArrowLeft: 1, ArrowRight: -1 }[e.key] ?? 0);
-  if (words === chosen.words) return;
+for (const row of [$("words"), $("tabs")]) row.onkeydown = (e) => {
+  const step = { ArrowLeft: 1, ArrowRight: -1 }[e.key];
+  if (!step || document.documentElement.dir !== "rtl") return;
   e.preventDefault();
-  if (words < 1 || words > 6) return;
-  $("words").querySelector(`[value="${words}"]`).focus();
-  choose({ words });
+  const all = [...row.querySelectorAll("input")], next = all[all.findIndex((i) => i.checked) + step];
+  next?.focus();
+  next?.click();
 };
+// What went wrong belongs to the page where it happened.
+$("tabs").onchange = () => ($("error").textContent = "");
 $("tone").onchange = (e) => send("save_tone", { tone: e.target.value });
 $("pair").onchange = (e) => choose({ pair: e.target.value });
+// The target may change with it, when it would be the same language. That is said.
+$("mine").onchange = async (e) => {
+  cancel();
+  const before = $("target").value;
+  if (!(await send("save_language", { language: e.target.value })) || $("target").value === before) return;
+  moved = `${mine} ${$("target").value}`;
+  $("said").textContent = t("mine.target", { name: $("target").selectedOptions[0].text });
+  await refresh();
+};
 $("target").onchange = () => send("save_target", { target: $("target").value });
 refresh();
 setInterval(refresh, 1500);

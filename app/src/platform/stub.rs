@@ -28,6 +28,17 @@ pub fn prepare_panel(_: &tauri::WebviewWindow, _: impl Fn(Rect) + Send + 'static
 pub fn show_panel(w: &tauri::WebviewWindow) {
     let _ = w.show();
 }
+pub fn plain(_: &tauri::WebviewWindow) {}
+pub fn try_mode(_: &tauri::WebviewWindow, _: bool) {}
+pub fn brightness(_: &tauri::WebviewWindow) -> Option<[f64; 2]> {
+    None
+}
+pub fn below_title(_: &tauri::WebviewWindow) -> Option<f64> {
+    None
+}
+pub fn picture(_: &tauri::WebviewWindow, done: impl Fn(Option<Vec<u8>>) + 'static) {
+    done(None);
+}
 pub fn resized(_: &tauri::WebviewWindow) {}
 pub fn watch_escape(_: &tauri::WebviewWindow, _: Option<impl Fn() + Send + 'static>) {}
 pub fn keep_visible(_: &tauri::WebviewWindow) {}
@@ -41,6 +52,8 @@ pub struct Correction {
     pub auto: bool,
     pub words: usize,
     pub pair: Option<String>,
+    /// For the names of the layouts.
+    pub language: &'static str,
     pub undo: Option<panel_core::shortcut::Shortcut>,
 }
 #[derive(Clone, Default, serde::Serialize)]
@@ -67,6 +80,9 @@ pub fn change_by_copying(_: impl Fn(&str) -> Option<String>) -> Option<bool> {
 
 pub fn already_running() -> bool {
     false
+}
+pub fn language() -> Option<String> {
+    None
 }
 pub fn free_space(_: &std::path::Path) -> Option<u64> {
     None

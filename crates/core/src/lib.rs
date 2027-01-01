@@ -16,5 +16,7 @@ mod senses;
 pub mod shortcut;
 pub mod speech;
 pub mod text;
+pub mod texts;
+pub mod halves;
 pub mod help;
 pub mod weekdays;

@@ -388,6 +388,67 @@ pub fn inside_code(text: &str, line: Range) -> bool {
     near(before.lines().rev().find(|l| !l.trim().is_empty())) || near(after.lines().find(|l| !l.trim().is_empty()))
 }
 
+/// Words that also build queries, conditions and loops. A line that starts with one needs other words.
+const BUILDING: &str = " select from where and or not null is in on as by order group having join left right inner outer limit offset set update insert \
+into values delete create alter drop table index view case when then else elif end like between exists union all distinct with desc asc count sum primary key \
+default if for while do until return import export let const var def function class type new try except catch finally print echo true false none open date user users name file \
+add run start stop test check make email id text string int ";
+const STARTS: &str = " select from where and or not on in as order group having join limit offset set update insert values delete create alter drop case when then else elif \
+end union with if for while until return import export let const var def function class type try except print echo ";
+/// Whole messages of a single word.
+const ALONE: &str = " brb lol omg congratulations thanks thank hi hello hey ok okay yes no sorry great sure congrats bye welcome perfect cool awesome yep nope please good morning happy dear well nice ";
+
+/// Whether a line that someone is typing is an English message, for people who write in English. Here the doubt goes
+/// the other way than in `is_language`: code, queries and commands are made of English words too, and a panel
+/// over them is a nuisance. A message that is missed for a moment shows once it has a few more words.
+pub fn typed_english(text: &str, line: Range) -> bool {
+    let Some(own) = slice(text, line).map(str::trim) else { return false };
+    let before = slice(text, Range { start: 0, len: line.start }).unwrap_or("");
+    let after = &text[(before.len() + slice(text, line).unwrap_or("").len()).min(text.len())..];
+    // Remarks in code, and lines of a list of changes or of a log.
+    static REMARKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^(--|//|/\*|\*/|\*\s|#|<!--|"""|['']{3}|%|;|\$|>\s*\$)"#).unwrap());
+    static LOG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(error|warning|warn|info|debug|fatal|notice|failed|success)\b\s*[:\]-]|^(build|deploy(ment)?|compil(ed|ation|ing)|job|task|process|server|connection|request|listening|loading|installing|downloading|fetching)\b.*(\b(failed|succeeded|completed|started|exited|refused|closed|timed out|successfully|on port)\b|\d+ ?m?s\b|\.\.\.$)|^listening on\b|\b(command|file|module|page) not found\b").unwrap());
+    if REMARKS.is_match(own) || LOG.is_match(own) || code_line(own) && !sentence(own) {
+        return false;
+    }
+    let rest = words_only(own);
+    let words = plain_words(&rest);
+    let Some(first) = words.first().map(|w| w.to_lowercase()) else { return false };
+    let is = |list: &str, w: &str| list.contains(&format!(" {} ", w.to_lowercase()));
+    let asks = own.ends_with(['?', '!', '…']) || own.ends_with('.') && !own.ends_with("..");
+    let builds = is(STARTS, &first);
+    let known = words.iter().filter(|w| chat(w) && !(builds && is(BUILDING, w))).count();
+    let tokens = rest.split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric)).count();
+    let capital = own.starts_with(char::is_uppercase);
+    // Names, titles and addresses: every word has a capital.
+    if words.len() > 1 && !asks && !is(ALONE, &first) && words.iter().filter(|w| *w != &"I").all(|w| w.starts_with(char::is_uppercase)) {
+        return false;
+    }
+    // Code above or below, or a field that is mostly code: only what is surely a message.
+    let code = |l: Option<&str>| l.is_some_and(|l| code_line(l.trim()));
+    let other: Vec<&str> = before.lines().chain(after.lines()).map(str::trim).filter(|l| !l.is_empty()).collect();
+    let near = code(before.lines().rev().find(|l| !l.trim().is_empty())) || code(after.lines().find(|l| !l.trim().is_empty()));
+    let coded = other.iter().filter(|l| code_line(l)).count();
+    if near || coded > 0 && coded * 2 >= other.len() {
+        let plain = words.iter().filter(|w| chat(w) && !is(BUILDING, w)).count();
+        return plain >= 3 && plain * 3 >= tokens && (capital || asks);
+    }
+    // "user name", "make test".
+    if !asks && words.iter().all(|w| is(BUILDING, w)) {
+        return false;
+    }
+    match known {
+        0 => {
+            // "Landed safely." but not "Main Street 5" and not "compiled successfully".
+            let small = words.iter().filter(|w| w.chars().all(|c| c.is_lowercase() || "'’-".contains(c)) && w.len() > 1).count();
+            !builds && capital && small >= 1 && small + 1 >= tokens && (asks && tokens >= 2 || tokens >= 5) || tokens == 1 && asks && chat(words[0])
+        }
+        1 if tokens == 1 => !builds && (is(ALONE, &first) || (asks && chat(&first))),
+        1 => (asks || tokens <= 3) && (!builds || asks) && known * 5 >= tokens,
+        _ => known * 3 >= tokens,
+    }
+}
+
 /// Selected on purpose in an editor or a terminal: only text that is language beyond doubt.
 pub fn surely_language(text: &str) -> bool {
     let rest = words_only(text);

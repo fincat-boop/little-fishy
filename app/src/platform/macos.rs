@@ -12,10 +12,11 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{define_class, ClassType, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSEvent, NSEventMask, NSEventType, NSPanel, NSPasteboard, NSPasteboardContentsOptions, NSPasteboardItem, NSPasteboardTypeString,
+    NSBitmapImageFileType, NSCompositingOperation, NSGraphicsContext, NSImage, NSView, NSWindowButton,
+    NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSColor, NSEvent, NSEventMask, NSEventType, NSPanel, NSPasteboard, NSPasteboardContentsOptions, NSPasteboardItem, NSPasteboardTypeString,
     NSRunningApplication, NSScreen, NSSpellChecker, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
 };
-use objc2_foundation::{NSArray, NSBundle, NSPoint, NSString};
+use objc2_foundation::{NSArray, NSBundle, NSDictionary, NSError, NSPoint, NSRect, NSSize, NSString};
 use panel_core::controller::{Field, Focus, Replacement};
 use panel_core::place::Rect;
 use panel_core::speech;
@@ -56,6 +57,11 @@ pub fn already_running() -> bool {
     own.into_iter().chain([NSString::from_str(super::EARLIER)]).any(|id| {
         NSRunningApplication::runningApplicationsWithBundleIdentifier(&id).iter().any(|a| a.processIdentifier() != std::process::id() as i32)
     })
+}
+
+/// The first of the person's languages in System Settings, such as "en-US".
+pub fn language() -> Option<String> {
+    objc2_foundation::NSLocale::preferredLanguages().firstObject().map(|l| l.to_string())
 }
 
 /// Bytes free for this user on the disk that holds `path`.
@@ -679,6 +685,107 @@ fn with_window(window: &tauri::WebviewWindow, f: impl FnOnce(&NSWindow) + Send +
             f(unsafe { &*(p as *const NSWindow) });
         }
     });
+}
+
+fn modes() -> Retained<NSArray<NSString>> {
+    unsafe { NSArray::from_slice(&[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]) }
+}
+
+/// A window of one colour, title bar included: white, or black in dark mode. It follows the computer by itself, because
+/// AppKit asks for the colour again when the mode changes. Call on the main thread.
+pub fn plain(window: &tauri::WebviewWindow) {
+    if MainThreadMarker::new().is_none() {
+        return;
+    }
+    if let Ok(p) = window.ns_window() {
+        let ns = unsafe { &*(p as *const NSWindow) };
+        let provider = block2::RcBlock::new(|a: std::ptr::NonNull<NSAppearance>| {
+            let dark = unsafe { a.as_ref() }.bestMatchFromAppearancesWithNames(&modes()).is_some_and(|m| &*m == unsafe { NSAppearanceNameDarkAqua });
+            let c = if dark { NSColor::blackColor() } else { NSColor::whiteColor() };
+            std::ptr::NonNull::new(Retained::autorelease_ptr(c)).unwrap()
+        });
+        let colour = unsafe { NSColor::colorWithName_dynamicProvider(None, &provider) };
+        ns.setTitlebarAppearsTransparent(true);
+        ns.setBackgroundColor(Some(&colour));
+        // The page is see-through until it is ready. The window behind it is not.
+        ns.setOpaque(true);
+    }
+}
+
+/// Only for the start-up check: puts the window in light or in dark mode, whatever the computer is in. On the main thread.
+pub fn try_mode(window: &tauri::WebviewWindow, dark: bool) {
+    if let Ok(p) = window.ns_window() {
+        let name = unsafe { if dark { NSAppearanceNameDarkAqua } else { NSAppearanceNameAqua } };
+        unsafe { &*(p as *const NSWindow) }.setAppearance(NSAppearance::appearanceNamed(name).as_deref());
+    }
+}
+
+/// Only for the start-up check: how bright the title bar and the foot of the page really are, from 0 to 1, without showing
+/// the window. On the main thread.
+pub fn brightness(window: &tauri::WebviewWindow) -> Option<[f64; 2]> {
+    let ns = unsafe { &*(window.ns_window().ok()? as *const NSWindow) };
+    let frame = unsafe { ns.contentView()?.superview() }?;
+    let shot = frame.bitmapImageRepForCachingDisplayInRect(frame.bounds())?;
+    frame.cacheDisplayInRect_toBitmapImageRep(frame.bounds(), &shot);
+    let at = |y| {
+        // Right of the title, and on the page right of everything.
+        let c = shot.colorAtX_y(shot.pixelsWide() * 49 / 50, y)?;
+        (c.alphaComponent() > 0.99).then(|| (c.redComponent() + c.greenComponent() + c.blueComponent()) / 3.0)
+    };
+    Some([at(shot.pixelsHigh() / 50)?, at(shot.pixelsHigh() * 24 / 25)?])
+}
+
+/// Only for the start-up check: how far the page starts below the window's three buttons and its title bar. Less than
+/// zero means that they lie on top of each other. On the main thread.
+pub fn below_title(window: &tauri::WebviewWindow) -> Option<f64> {
+    let ns = unsafe { &*(window.ns_window().ok()? as *const NSWindow) };
+    let page = page_frame(window)?;
+    let mut low = ns.contentLayoutRect().size.height + ns.contentLayoutRect().origin.y;
+    for b in [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton] {
+        let button = ns.standardWindowButton(b)?;
+        low = low.min(button.convertRect_toView(button.bounds(), None).origin.y);
+    }
+    Some(low - (page.origin.y + page.size.height))
+}
+
+fn page_view(window: &tauri::WebviewWindow) -> Option<&NSView> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    // On the main thread this runs at once.
+    window.with_webview(move |w| _ = tx.send(w.inner() as usize)).ok()?;
+    unsafe { (rx.recv_timeout(Duration::from_secs(1)).ok()? as *const NSView).as_ref() }
+}
+
+/// In the window's own measure, from its lower left corner.
+fn page_frame(window: &tauri::WebviewWindow) -> Option<NSRect> {
+    let page = page_view(window)?;
+    Some(page.convertRect_toView(page.bounds(), None))
+}
+
+/// Only for the start-up check: the whole window as a PNG, title bar and all, drawn by the app itself. The window stays
+/// hidden and nothing is read from the screen. On the main thread.
+pub fn picture(window: &tauri::WebviewWindow, done: impl Fn(Option<Vec<u8>>) + 'static) {
+    let w = window.clone();
+    let taken = block2::RcBlock::new(move |image: *mut NSImage, _: *mut NSError| done(unsafe { image.as_ref() }.and_then(|i| compose(&w, i))));
+    if let Some(page) = page_view(window) {
+        let none: *const AnyObject = std::ptr::null();
+        unsafe {
+            let _: () = objc2::msg_send![page, takeSnapshotWithConfiguration: none, completionHandler: &*taken];
+        }
+    }
+}
+
+fn compose(window: &tauri::WebviewWindow, page: &NSImage) -> Option<Vec<u8>> {
+    let ns = unsafe { &*(window.ns_window().ok()? as *const NSWindow) };
+    let frame = unsafe { ns.contentView()?.superview() }?;
+    let shot = frame.bitmapImageRepForCachingDisplayInRect(frame.bounds())?;
+    frame.cacheDisplayInRect_toBitmapImageRep(frame.bounds(), &shot);
+    let context = NSGraphicsContext::graphicsContextWithBitmapImageRep(&shot)?;
+    NSGraphicsContext::saveGraphicsState_class();
+    NSGraphicsContext::setCurrentContext(Some(&context));
+    page.drawInRect_fromRect_operation_fraction(page_frame(window)?, NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(0.0, 0.0)), NSCompositingOperation::SourceOver, 1.0);
+    context.flushGraphics();
+    NSGraphicsContext::restoreGraphicsState_class();
+    Some(unsafe { shot.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }?.to_vec())
 }
 
 /// Turns the window into a non-activating panel that floats over full-screen apps and every desktop.

@@ -84,6 +84,8 @@ pub struct Correction {
     pub auto: bool,
     pub words: usize,
     pub pair: Option<String>,
+    /// For the names of the layouts.
+    pub language: &'static str,
     pub undo: Option<Shortcut>,
 }
 
@@ -477,8 +479,8 @@ impl State {
     }
 
     fn describe(&self) -> KeyboardState {
-        let hebrew = NSLocale::localeWithLocaleIdentifier(&NSString::from_str("he"));
-        let name = |l: &Layout| hebrew.localizedStringForLocaleIdentifier(&NSString::from_str(&l.language)).to_string();
+        let own = NSLocale::localeWithLocaleIdentifier(&NSString::from_str(self.choice.language));
+        let name = |l: &Layout| own.localizedStringForLocaleIdentifier(&NSString::from_str(&l.language)).to_string();
         KeyboardState {
             pairs: self.pairs.iter().map(|p| (p.id(), format!("{} ⇄ {}", name(&p.first), name(&p.second)))).collect(),
             pair: self.pair().map(Pair::id),
@@ -566,7 +568,7 @@ pub mod check {
         }
         DRY.store(true, Ordering::Relaxed);
         STATE.with_borrow_mut(|s| {
-            s.choice = Correction { on: true, auto: true, words: 3, pair: None, undo: Shortcut::parse("Super+Z", true) };
+            s.choice = Correction { on: true, auto: true, words: 3, pair: None, language: "en", undo: Shortcut::parse("Super+Z", true) };
             s.read_layouts();
             println!("{}", serde_json::json!(s.describe()));
             let write = |s: &mut State, t: &str| {

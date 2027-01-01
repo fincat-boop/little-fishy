@@ -168,3 +168,49 @@ fn messages_in_other_languages_are_shown() {
         println!("{code}: {}", is_language(code));
     }
 }
+
+/// Typing by someone who writes in English. The caret is at the end.
+#[test]
+fn typed_messages_in_english() {
+    let shows = |t: &str| {
+        let start = t.rfind('\n').map_or(0, |i| i + 1);
+        let (a, b) = (crate::text::len16(&t[..start]), crate::text::len16(&t[start..]));
+        typed_english(t, Range { start: a, len: b })
+    };
+    let quiet = [
+        // Queries, whole and half typed, in any case.
+        "select", "select *", "SELECT * FROM users", "select name from users", "select name, email from users where", "select id from orders where status = 'open' and", "where created_at > now()",
+        "order by date desc", "and name is not null", "update users set name = 'Dan' where id = 5", "insert into orders values (1, 'open')", "left join orders on orders.user_id = users.id", "group by user", "drop table users",
+        "SELECT count(*)\nFROM messages\nWHERE sent", "select u.name, count(*) from users u\njoin orders o on o.user_id = u.id\ngroup by u.name\norder by name", "delete from users where name is null",
+        "SELECT id FROM users\nwhere the name is", "create index on users", "limit 10", "case when total then", "from users", "select all from the users",
+        // Commands.
+        "git status", "git commit -m \"fix the login\"", "git checkout main", "npm install", "npm run dev", "cd ~/Code", "ls -la", "brew install jq", "docker compose up -d", "kubectl get pods", "python3 main.py", "make test", "sudo rm -rf build", "ssh me@host", "cargo test --all", "cat file.txt | grep name",
+        // Code and remarks.
+        "const name = user.name;", "if (user) {", "for item in list:", "return true", "import os", "def get_name(user):", "// check the user name first", "# this is where we load the file", "/* not in use */", "-- get all the open orders", "<div class=\"card\">", "user.name", "console.log(name)", "let total = 0", "print(name)", "<!-- the menu -->", "type User = {", "else:", "try:", "while True:",
+        "const a = 1;\nconst b = 2;\nthis is", "function load() {\n  // wait for the\n  return", "{\n  \"name\": \"Dan\",\n  \"open", 
+        // Logs and messages of programs.
+        "Error: could not connect to the server", "ERROR: relation \"users\" does not exist", "warning: unused variable", "Build failed", "Compiled successfully in 340ms", "Server started on port 3000", "Listening on http://localhost:3000", "command not found: fishy", "INFO Starting the worker", "Connection refused", "Deployment completed", "Loading...",
+        // Names, titles, addresses, search words.
+        "Dan Levi", "Google Drive", "New York", "221B Baker Street", "John Smith, 5 Main Street", "Q3 Budget Review", "README.md", "invoice_2027.pdf", "https://example.com/the/page", "me@example.com", "12:30", "1,250.00", "AirPods Pro", "user name", "password", "iphone", "weather",
+        // Other languages are not this person's.
+        "Hola, ¿cómo estás?", "Nos vemos mañana por la tarde", "Ich komme morgen um zehn", "Привет, как дела?", "שלום, מה שלומך?", "Je suis en retard", "Obrigado, até amanhã", "On se voit demain",
+    ];
+    let bad: Vec<&str> = quiet.into_iter().filter(|t| shows(t) && crate::abroad::english(&words_only(&t[t.rfind('\n').map_or(0, |i| i + 1)..]))).collect();
+    assert!(bad.is_empty(), "a panel over {bad:#?}");
+
+    let shown = [
+        "Hi", "Thanks!", "ok", "Good morning", "Hi Dan", "See you tomorrow", "see you at 5", "how are you?", "On my way", "I'm running late, sorry", "Can you send me the file?", "can you call me", "sounds good", "Let's meet on Monday at 3pm",
+        "I'll be there in ten minutes", "Happy birthday!", "what time is the meeting", "Thank you so much for your help", "Please find the invoice attached.", "We need to move the meeting to Thursday", "The client asked for a discount of 10%", "It costs $40 and ships on Friday.",
+        "Did you get my message?", "no problem", "I have no idea", "That's great news", "Where are you?", "When will it be ready?", "Is this still available?", "is it open today?", "Who is coming tonight?", "lol that's so funny", "gonna be late", "brb", "Miss you",
+        // Words of code in plain sentences.
+        "Select the file you want and send it to me", "Update me when you can", "Set it to ten please", "If you want, we can talk later", "Let me know when you're free", "Return the book when you finish", "Where is the key?", "And then we can go home", "For me it works", "Try again tomorrow", "Order the same one as last time please",
+        "With pleasure, see you then", "Drop me a line when you are in town", "As I said, the price is final", "Import taxes are not included in the price", "From Monday I will be in the office", "When are you coming?", "Create a group and add me", "In the morning I have a meeting",
+        // Messages about code, with pieces of it.
+        "Can you run `npm install` and tell me what happens?", "The user_id column is missing, can you add it?", "I pushed the fix to main, please pull", "Open https://example.com/a and tell me what you see", "The build failed again, can you check?", "Please change user.name to the full name in the email", "Why does get_name() return null here?",
+        "I get an error when I open the page: can you look?", "Run git pull and then restart the server, it should work", "The query is slow because we have no index on orders",
+        // Under other text.
+        "Hi Maya,\n\nThanks for the quick answer", "Dear team,\nThe office will be closed on Friday.\nPlease plan", "- milk\n- bread\n- can you also get eggs?",
+    ];
+    let missed: Vec<&str> = shown.into_iter().filter(|t| !shows(t)).collect();
+    assert!(missed.is_empty(), "no panel for {missed:#?}");
+}

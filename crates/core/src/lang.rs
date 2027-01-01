@@ -1,3 +1,4 @@
+use crate::texts::text;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -16,16 +17,32 @@ pub enum Lang {
 
 impl Lang {
     pub const FOREIGN: [Lang; 8] = [Lang::En, Lang::Es, Lang::Fr, Lang::Ru, Lang::Ar, Lang::De, Lang::It, Lang::Pt];
-    /// Offered in the settings, with a warning where tests showed weaker translations. The others
-    /// wait: French is often formal with friends, and Italian changed days and relations in the test.
-    pub const OFFERED: [(Lang, Option<&'static str>); 6] = [
-        (Lang::En, None),
-        (Lang::Es, None),
-        (Lang::Pt, None),
-        (Lang::Ar, Some("התרגום הוא לערבית כתובה ורשמית, ולפעמים מפספס משמעות. כדאי לקרוא לפני ששולחים.")),
-        (Lang::Ru, Some("התרגום יוצא לפעמים רשמי מדי לחברים. כדאי לקרוא לפני ששולחים.")),
-        (Lang::De, Some("התרגום יוצא לפעמים רשמי מדי לחברים. כדאי לקרוא לפני ששולחים.")),
-    ];
+    /// What `mine` can be translated into. French and Italian are good from English only: from Hebrew, French
+    /// is often formal with friends, and Italian changed days and relations in the test.
+    pub fn offered(mine: Lang) -> impl Iterator<Item = Lang> {
+        let all = [Lang::He, Lang::En, Lang::Es, Lang::Fr, Lang::It, Lang::Pt, Lang::De, Lang::Ru, Lang::Ar];
+        all.into_iter().filter(move |l| *l != mine && (mine == Lang::En || !matches!(l, Lang::Fr | Lang::It)))
+    }
+    /// The text about weaker translations in the tests, where there is one.
+    pub fn weakness(self) -> Option<&'static str> {
+        match self {
+            Lang::He => Some("weak.he"),
+            Lang::Ar => Some("weak.ar"),
+            Lang::Ru => Some("weak.ru"),
+            Lang::De => Some("weak.de"),
+            Lang::Fr => Some("weak.fr"),
+            _ => None,
+        }
+    }
+    /// The target to go on with when someone's own language becomes `mine`.
+    pub fn target_for(self, mine: Lang) -> Lang {
+        match self == mine {
+            true if mine == Lang::En => Lang::He,
+            true => Lang::En,
+            // One that is not offered from the new language.
+            false => if Self::offered(mine).any(|l| l == self) { self } else { Lang::En },
+        }
+    }
 
     pub fn code(self) -> &'static str {
         match self {
@@ -56,18 +73,8 @@ impl Lang {
             Lang::Pt => "Portuguese",
         }
     }
-    pub fn hebrew_name(self) -> &'static str {
-        match self {
-            Lang::He => "עברית",
-            Lang::En => "אנגלית",
-            Lang::Es => "ספרדית",
-            Lang::Fr => "צרפתית",
-            Lang::Ru => "רוסית",
-            Lang::Ar => "ערבית",
-            Lang::De => "גרמנית",
-            Lang::It => "איטלקית",
-            Lang::Pt => "פורטוגזית",
-        }
+    pub fn name_in(self, mine: Lang) -> &'static str {
+        text(mine, &format!("lang.{}", self.code()))
     }
     /// Written with the same letters as English.
     pub fn latin(self) -> bool {
@@ -110,6 +117,18 @@ mod tests {
         assert_eq!(is_hebrew("See you at 5"), Some(false));
         assert_eq!(is_hebrew("שלחתי לך את ה-invoice ב-Google Drive"), Some(true));
         assert_eq!(is_hebrew("Say שלום to everyone at the office"), Some(false));
+    }
+    #[test]
+    fn a_language_is_never_its_own_target() {
+        for mine in crate::texts::languages() {
+            assert!(Lang::offered(mine).all(|l| l != mine && !l.name_in(mine).is_empty()));
+            for l in Lang::offered(mine).chain([mine]) {
+                assert!(Lang::offered(mine).any(|o| o == l.target_for(mine)), "{mine:?} {l:?}");
+            }
+        }
+        assert_eq!((Lang::En.target_for(Lang::En), Lang::He.target_for(Lang::He), Lang::Es.target_for(Lang::En)), (Lang::He, Lang::En, Lang::Es));
+        assert_eq!((Lang::Fr.target_for(Lang::He), Lang::It.target_for(Lang::En)), (Lang::En, Lang::It));
+        assert!(Lang::offered(Lang::En).any(|l| l == Lang::Fr) && !Lang::offered(Lang::He).any(|l| matches!(l, Lang::Fr | Lang::It)));
     }
     #[test]
     fn nothing_to_translate() {
