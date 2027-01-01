@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<meta charset="utf-8">
+<title>fishy</title>
+<link rel="stylesheet" href="style.css">
+<body class="setup">
+<header>
+  <svg class="fish" viewBox="-54.66 -18.82 108.27 57.31" width="92" height="49" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M-51.26 23.31Q-33.41 16.53 -17.82 19.51M-30.45 1.50Q-36.39 19.65 -32.67 35.08"/><path d="M-18.46 -8.68Q-21.82 8.50 -7.19 16.95"/><path d="M-3.50 -13.57Q-10.16 2.63 2.53 13.78"/><path d="M12.12 -15.42Q2.42 -0.85 12.68 12.57"/><circle cx="26.32" cy="-0.22" r="7"/><path d="M41.85 -7.10Q47.44 1.08 50.21 9.60Q41.29 10.34 33.80 13.37"/></svg>
+  <div><h1>fishy מתקן ומתרגם בזמן שכותבים</h1><p>הכול קורה על המחשב הזה. הטקסט לא יוצא ממנו.</p></div>
+  <span id="granted" class="ok" hidden>הרשאת נגישות פעילה</span>
+</header>
+<section id="permission" class="alert" hidden>
+  <div><strong>חסרה הרשאת נגישות</strong><p>בלעדיה fishy לא יכול לקרוא את מה שכותבים ולהחליף אותו. שדות סיסמה לא נקראים גם כשיש הרשאה.</p></div>
+  <button id="grant">לפתיחת ההגדרות</button>
+</section>
+<section id="model" class="alert" aria-labelledby="model-name" hidden>
+  <div><strong id="model-name">חסר מודל התרגום</strong>
+    <p id="model-about">התרגום משתמש ב-TranslateGemma של Google, שרץ כולו על המחשב הזה. ההורדה שוקלת <bdi id="model-size"></bdi> ומגיעה מהספרייה של Ollama. זה החיבור היחיד של fishy לאינטרנט. תיקון שפת המקלדת עובד גם בלי המודל.</p>
+    <div id="terms"><label><input type="checkbox" id="agree">קראתי את התנאים של המודל, והם מוסכמים עליי.</label>
+      <button class="quiet" data-page="terms">תנאי השימוש ב-Gemma</button><button class="quiet" data-page="policy">שימושים אסורים</button></div>
+    <div id="going" hidden><progress id="bar" max="1" aria-labelledby="stage"></progress><p id="stage"></p></div>
+    <p id="model-error" role="alert"></p></div>
+  <button id="get">להורדה</button>
+</section>
+<main>
+  <section aria-labelledby="correct-name">
+    <div class="head"><h2 id="correct-name">תיקון שפת מקלדת</h2><input type="checkbox" role="switch" class="switch" id="correct" aria-labelledby="correct-name"></div>
+    <p>כתבתם כשהמקלדת בשפה הלא נכונה? fishy כותב את זה מחדש.</p>
+    <p class="sample"><bdi>akuo</bdi><i aria-label="הופך ל">←</i><bdi>שלום</bdi></p>
+    <div class="row"><strong id="auto-name">לתקן לבד</strong><input type="checkbox" role="switch" class="switch" id="auto" aria-labelledby="auto-name" aria-describedby="auto-note"><p id="auto-note"></p></div>
+    <div class="row wide"><strong id="words-name">אחרי כמה מילים</strong>
+      <fieldset id="words" class="choice" aria-labelledby="words-name" aria-describedby="words-note"></fieldset><p id="words-note"></p></div>
+    <div class="row" id="pair-row" hidden><strong id="pair-name">שפות המקלדת</strong><select id="pair" aria-labelledby="pair-name"></select></div>
+    <div class="row"><strong>לתקן עכשיו</strong><button class="record" id="fix" aria-describedby="keys-help fix-note fix-warning"></button><p id="fix-note"></p><p id="fix-warning"></p></div>
+    <div class="row"><strong>לבטל תיקון</strong><button class="record" id="undo" aria-describedby="keys-help undo-note"></button><p id="undo-note">פועל רק מיד אחרי תיקון.</p></div>
+  </section>
+  <section aria-labelledby="live-name">
+    <div class="head"><h2 id="live-name">תרגום חי</h2><input type="checkbox" role="switch" class="switch" id="live" aria-labelledby="live-name"></div>
+    <p>התרגום מופיע בחלונית קטנה. הטקסט שלכם מוחלף רק כשתלחצו על הקיצור.</p>
+    <p class="sample"><bdi>מה שלומך?</bdi><i aria-label="הופך ל">←</i><bdi id="sample">How are you?</bdi></p>
+    <div class="row"><strong id="target-name">שפת התרגום</strong><select id="target" aria-labelledby="target-name" aria-describedby="target-note"></select><p id="target-note"></p></div>
+    <div class="row" id="tone-row"><strong id="tone-name">סגנון התרגום</strong><fieldset id="tone" class="choice" aria-labelledby="tone-name" aria-describedby="tone-note"><label><input type="radio" name="tone" value="professional">מקצועי</label><label><input type="radio" name="tone" value="casual">יומיומי</label></fieldset><p id="tone-note"></p></div>
+    <div class="row"><strong>להחליף בתרגום</strong><button class="record" id="approve" aria-describedby="keys-help approve-warning"></button><p id="approve-warning"></p></div>
+    <div class="row"><strong>להפעיל או לכבות</strong><button class="record" id="toggle" aria-describedby="keys-help toggle-note toggle-warning"></button><p id="toggle-note">התרגום מתחיל כבוי בכל פתיחה של fishy. גם Esc מכבה אותו.</p><p id="toggle-warning"></p></div>
+    <div class="row"><strong>מנוע התרגום</strong><span id="engine" class="ok"></span><p id="engine-note"></p></div>
+    <div class="row wide"><strong>שמות</strong><p>מנדיי, סלאק וגיטהאב כבר מוכרים. כאן מוסיפים שם וקובעים איך הוא ייכתב בתרגום.</p>
+      <div class="names">
+        <form id="name-form">
+          <input id="name-he" aria-label="השם בעברית" placeholder="בעברית" autocomplete="off" spellcheck="false" maxlength="40">
+          <input id="name-en" aria-label="השם בתרגום" placeholder="בתרגום" dir="auto" autocomplete="off" spellcheck="false" maxlength="40">
+          <button>הוספה</button>
+        </form>
+        <ul id="names" aria-label="השמות שלי"></ul>
+      </div></div>
+  </section>
+</main>
+<footer><p id="keys-help">כדי לשנות קיצור לוחצים עליו, ואז על המקשים החדשים. Esc מבטל. אם שום דבר לא קורה, הקיצור כבר תפוס במחשב.</p>
+  <button class="quiet" id="reset" aria-label="חזרה לברירת המחדל של הקיצורים">איפוס הקיצורים</button></footer>
+<p id="error" role="alert"></p>
+<p id="said" class="unseen" role="status"></p>
+<script src="setup.js"></script>
+</body>
+</html>

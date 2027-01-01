@@ -1,0 +1,10 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "app"]
+default-members = ["crates/core"]
+
+[profile.release]
+strip = true
+lto = "thin"
+# A thread that fails must not leave an app that looks alive but holds the shortcuts.
+panic = "abort"

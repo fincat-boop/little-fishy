@@ -1,0 +1,26 @@
+# Security
+
+fishy has the Accessibility permission, so a flaw in it can matter. Please report one privately, with "Report a
+vulnerability" on the Security tab of this repository, and not in a public issue. Do not include real messages
+or passwords; made-up text is enough.
+
+Only the latest version gets fixes. This is a small project without a promised response time.
+
+## What fishy defends against
+
+- **Web pages.** The engine listens on 127.0.0.1, on a random port, and answers only to a random key made for
+  each run. A page that finds the port learns that it is alive, and nothing more.
+- **Other users of the Mac.** The key is not on the command line.
+- **The network.** The program itself has no code for https. The one download is made by macOS's own `curl`, from
+  a fixed address over https, and the file is used only if its SHA-256 hash is the one in
+  `crates/core/src/model.rs`.
+- **Writing in the wrong place.** Text is replaced only if the field still holds exactly what was translated.
+- **Password fields.** They are not read, and macOS does not deliver key presses from them.
+
+## What it does not defend against
+
+- **Other programs that run as you.** They can read your files, and with the same permission your screen and keys,
+  with or without fishy.
+- **Clipboard managers.** In apps that do not let fishy read a selection directly, it copies the selection and puts
+  the earlier clipboard back. A clipboard manager can see that copy. What fishy
+  itself puts on the clipboard is marked as confidential, which most clipboard managers respect.

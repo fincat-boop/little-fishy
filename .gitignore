@@ -1,0 +1,7 @@
+/target
+/vendor
+/models
+/bin
+/app/gen
+node_modules
+.DS_Store

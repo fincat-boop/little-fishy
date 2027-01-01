@@ -1,0 +1,16 @@
+# Builds and tests. It publishes nothing and has no secrets.
+name: test
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: tools/fetch-engine.sh
+      - run: cargo test --locked --workspace
+      - run: tools/build.sh

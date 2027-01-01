@@ -1,0 +1,20 @@
+//! Everything that does not touch the operating system, so it can be tested anywhere.
+pub mod abroad;
+mod code;
+pub mod controller;
+pub mod engine;
+pub mod facts;
+pub mod gguf;
+mod firms;
+pub mod lang;
+pub mod layout;
+pub mod model;
+mod money;
+pub mod names;
+pub mod place;
+mod senses;
+pub mod shortcut;
+pub mod speech;
+pub mod text;
+pub mod help;
+pub mod weekdays;
