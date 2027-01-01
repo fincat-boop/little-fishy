@@ -1,18 +1,26 @@
 <p align="center"><img src="docs/fish.svg" width="150" alt="A curved, leaping fish with a big round eye"></p>
 
-# fishy
+# little fishy
 
-Type in Hebrew, in any Mac app. A small panel shows the translation while you type. One shortcut puts it in place of
-your text, and you send it yourself. Select a message in English to read it in Hebrew. fishy also repairs text typed
-with the keyboard in the wrong language: `akuo` becomes שלום.
+**100% on your computer. What you type never leaves it.**
 
-Translation runs on your own computer, with Google's TranslateGemma. fishy is an independent project; Google did not
-make or endorse it.
+No account, no cloud, no statistics. The only connection is the one-time download of the translation model, when you
+click the button.
+
+Live translation while you type, in any Mac app. A small panel shows the translation as you write. One shortcut puts it
+in place of your text, and you send it yourself.
+
+**Today it translates what you write in Hebrew** into English, Spanish, Portuguese, Russian, German or Arabic, and shows
+text that you select in those languages in Hebrew. It does not translate what you write in English yet. It also repairs
+Hebrew and English typed with the keyboard in the wrong language: `akuo` becomes שלום.
+
+Translation runs on your own computer, with Google's TranslateGemma. little fishy is an independent project;
+Google did not make or endorse it.
 
 ![The panel while typing](docs/panel.png)
 
 **Beta, for Macs with Apple silicon (M1 or later) and macOS 14 or later.** The screens are in Hebrew only. There is no
-Windows version yet.
+Windows version yet. The current download, 0.1.1, still has the earlier name, **fishy**, on its files and its screens.
 
 [עברית למטה](#עברית)
 
@@ -21,22 +29,25 @@ Windows version yet.
 An app that reads what you type deserves suspicion. This is all of it:
 
 - **The text field you are in**, while live translation is on, and text that you select. The text goes to a translation
-  program inside fishy, on your computer. It is never sent anywhere.
-- **Your key presses**, while layout correction is on. fishy keeps the current word and up to eight before it, in memory
-  only. It forgets them at a click, an arrow key, Return or a shortcut, and when correction is turned off.
-- **Not password fields.** fishy skips them, and macOS does not give it key presses from them.
-- **Nothing you type or translate is saved**, in a file or in a log. fishy saves its settings and the names that you
-  teach it.
-- **One connection to the internet**: downloading the translation model, once, when you click the button. There is no
-  account, no statistics and no check for updates.
-- **fishy never presses Return and never sends a message.**
+  program inside little fishy, on your computer. It is never sent anywhere.
+- **Your key presses**, while layout correction is on. little fishy keeps the current word and up to eight before it,
+  in memory only. It forgets them at a click, an arrow key, Return or a shortcut, and when correction is turned off.
+- **Not password fields.** little fishy skips them, and macOS does not give it key presses from them.
+- **Nothing you type or translate is saved**, in a file or in a log. little fishy saves its settings and the names
+  that you teach it.
+- **One connection to the internet**: downloading the translation model, once, when you click the button. It carries
+  nothing that you typed. There is no account, no statistics and no check for updates. The two links to the model's terms
+  open in your browser.
+- **little fishy never presses Return and never sends a message.**
 
-In some apps fishy has to copy and paste to read or replace a selection. It puts your clipboard back afterwards.
+In some apps little fishy has to copy and paste to read or replace a selection. It puts your clipboard back afterwards.
 [SECURITY.md](SECURITY.md) says what is protected and what is not.
 
 ## Install
 
-1. From the [Releases page](https://github.com/fincat-boop/fishy/releases), download `fishy-0.1.1-arm64.dmg` and
+The app in this version is still called fishy, so that is the name you will see on your Mac.
+
+1. From the [Releases page](https://github.com/fincat-boop/little-fishy/releases), download `fishy-0.1.1-arm64.dmg` and
    `fishy-0.1.1-arm64.dmg.sha256` into the same folder, and check that the file is the one that was published. It should
    answer `OK`:
 
@@ -66,11 +77,11 @@ again.
 | Take back a fix, right after it | ⌘Z |
 
 All except Esc can be changed in the settings. Drag the panel to where you like it. Live translation is off each time
-fishy starts.
+little fishy starts.
 
 - Layout correction can also work by itself after a number of words that you choose. A translation never goes in
   without its shortcut.
-- fishy stays quiet over code, commands, links and logs, and keeps code inside a message as it is.
+- little fishy stays quiet over code, commands, links and logs, and keeps code inside a message as it is.
 - Names of common products are recognised in Hebrew spelling. You can add your own.
 - The panel points out a weekday, number, currency or name that seems to have changed. It does not catch everything, so
   read before you send.
@@ -79,8 +90,8 @@ fishy starts.
 
 ## Languages
 
-From Hebrew into the language you choose, and from selected text in that language into Hebrew. These notes come from
-reading a few dozen invented sentences in each language, not from a formal evaluation.
+From Hebrew into the language you choose, and from selected text in that language into Hebrew. Writing in English is not
+supported yet. These notes come from reading a few dozen invented sentences in each language, not from a formal evaluation.
 
 | | |
 | --- | --- |
@@ -128,7 +139,7 @@ which holds the settings and the model, and remove fishy under System Settings �
 
 ## Credits and licences
 
-- fishy's own code: MIT License, Copyright (c) 2026 fincat-boop, in [LICENSE](LICENSE). It does not cover the model.
+- little fishy's own code: MIT License, Copyright (c) 2026 fincat-boop, in [LICENSE](LICENSE). It does not cover the model.
 - The model: Google's TranslateGemma 4B, as packed by Ollama, downloaded separately. Gemma is provided under and subject
   to the [Gemma Terms of Use](https://gemma.ai/resources/terms/), including its
   [prohibited uses](https://gemma.ai/resources/prohibited-use/).
@@ -141,13 +152,16 @@ which holds the settings and the model, and remove fishy under System Settings �
 
 <div dir="rtl">
 
-כותבים בעברית בכל אפליקציה במק, וחלונית קטנה מראה את התרגום תוך כדי כתיבה. קיצור מקלדת אחד מחליף את הטקסט בתרגום, ואתם
-שולחים בעצמכם. מסמנים הודעה באנגלית, והיא מופיעה בעברית. fishy גם מתקן טקסט שנכתב כשהמקלדת בשפה הלא נכונה.
+**100% על המחשב שלכם. מה שאתם כותבים לא יוצא ממנו.**
 
-- **הכול קורה על המחשב שלכם.** מה שאתם כותבים לא יוצא ממנו ולא נשמר. החיבור היחיד לאינטרנט הוא הורדת מודל התרגום, פעם
-  אחת, בלחיצה שלכם.
+בלי חשבון, בלי ענן ובלי איסוף נתונים. החיבור היחיד הוא הורדת מודל התרגום, פעם אחת, כשאתם לוחצים על הכפתור.
+
+כותבים בעברית בכל אפליקציה במק, וחלונית קטנה מראה את התרגום תוך כדי כתיבה. קיצור מקלדת אחד מחליף את הטקסט בתרגום, ואתם
+שולחים בעצמכם. מסמנים הודעה באנגלית, והיא מופיעה בעברית. little fishy גם מתקן טקסט שנכתב כשהמקלדת בשפה הלא נכונה.
+
+- **שום דבר ממה שאתם כותבים או מתרגמים לא נשמר**, לא בקובץ ולא ביומן.
 - **תיקון שפת המקלדת** זוכר את המילה הנוכחית ועד שמונה לפניה, בזיכרון בלבד. שדות סיסמה לא נקראים.
-- **התקנה:** מורידים את קובץ ה-dmg [מדף הגרסאות](https://github.com/fincat-boop/fishy/releases), פותחים אותו, גוררים את fishy ל-Applications ופותחים. מק יעצור אותו, כי הגרסה הזאת לא נבדקה על ידי
+- **התקנה:** מורידים את קובץ ה-dmg [מדף הגרסאות](https://github.com/fincat-boop/little-fishy/releases), פותחים אותו (האפליקציה בגרסה הזאת עדיין נקראת fishy), גוררים את fishy ל-Applications ופותחים. מק יעצור אותו, כי הגרסה הזאת לא נבדקה על ידי
   Apple. אם אתם סומכים עליה: הגדרות המערכת ← פרטיות ואבטחה ← למטה, "פתח בכל זאת". אחר כך מאשרים נגישות, ובהגדרות של
   fishy מורידים את המודל.
 - גרסת בטא, למק עם מעבד של Apple ו-macOS 14 ומעלה. עדיין לא נבדקה בוואטסאפ, ב-Mail וב-Gmail, וההורדה עוד לא

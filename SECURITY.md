@@ -1,12 +1,12 @@
 # Security
 
-fishy has the Accessibility permission, so a flaw in it can matter. Please report one privately, with "Report a
+little fishy has the Accessibility permission, so a flaw in it can matter. Please report one privately, with "Report a
 vulnerability" on the Security tab of this repository, and not in a public issue. Do not include real messages
 or passwords; made-up text is enough.
 
 Only the latest version gets fixes. This is a small project without a promised response time.
 
-## What fishy defends against
+## What little fishy defends against
 
 - **Web pages.** The engine listens on 127.0.0.1, on a random port, and answers only to a random key made for
   each run. A page that finds the port learns that it is alive, and nothing more.
@@ -20,7 +20,8 @@ Only the latest version gets fixes. This is a small project without a promised r
 ## What it does not defend against
 
 - **Other programs that run as you.** They can read your files, and with the same permission your screen and keys,
-  with or without fishy.
-- **Clipboard managers.** In apps that do not let fishy read a selection directly, it copies the selection and puts
-  the earlier clipboard back. A clipboard manager can see that copy. What fishy
-  itself puts on the clipboard is marked as confidential, which most clipboard managers respect.
+  with or without little fishy.
+- **Clipboard managers.** In apps that do not let little fishy read a selection directly, it copies the selection and
+  puts the earlier clipboard back. A clipboard manager can see that copy, and so could your other Apple devices if
+  Universal Clipboard is on. What little fishy itself puts on the clipboard stays on this Mac and is marked as
+  confidential, which most clipboard managers respect.
