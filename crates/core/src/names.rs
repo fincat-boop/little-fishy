@@ -405,6 +405,19 @@ fn alike(he: &str, latin: &str) -> (f32, usize) {
     best
 }
 
+/// Whether a Latin name is not the Hebrew one.
+pub fn another(he: &str, latin: &str) -> bool {
+    let without = |s: String, c: char| s.replace(c, "");
+    let forms = [he.to_string(), he.replace('ח', "ה")].map(|h| sounds(&h, false));
+    let heard = [false, true].map(|soft| sounds(latin, soft));
+    !forms.iter().any(|a| heard.iter().any(|b| a == b || he.contains('ו') && without(a.clone(), 'B') == without(b.clone(), 'B')))
+}
+/// Whether the Hebrew name is the Latin one with more at its end.
+pub fn longer(he: &str, latin: &str) -> bool {
+    let a = sounds(he, false);
+    [false, true].map(|soft| sounds(latin, soft)).iter().any(|b| !b.is_empty() && a.len() > b.len() && a.starts_with(b.as_str()))
+}
+
 fn distance(a: &[u8], b: &[u8]) -> usize {
     let mut row: Vec<usize> = (0..=b.len()).collect();
     for (i, x) in a.iter().enumerate() {

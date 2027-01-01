@@ -3,6 +3,7 @@ pub mod abroad;
 mod code;
 pub mod controller;
 pub mod engine;
+pub mod extra;
 pub mod facts;
 pub mod gguf;
 mod firms;

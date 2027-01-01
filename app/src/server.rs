@@ -222,7 +222,7 @@ mod tests {
         s.keep();
         use panel_core::lang::Lang;
         for (from, to, text) in [(Lang::He, Lang::En, "נפגש ביום שלישי בשמונה?"), (Lang::En, Lang::He, "Sounds good, see you there")] {
-            let job = Job { ticket: 1, text: text.into(), from, to, tone: Default::default() };
+            let job = Job { ticket: 1, text: text.into(), from, to, tone: Default::default(), plain: false };
             let start = Instant::now();
             let out = panel_core::help::translate(&s, &Default::default(), &job, &AtomicBool::new(false), &mut |_| {});
             println!("{:?} {text} -> {out:?}", start.elapsed());

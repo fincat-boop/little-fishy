@@ -5,6 +5,7 @@
 //! `--answer he`, `en` or `close` is for the first window: it must be there, and lead to the settings.
 use crate::*;
 use panel_core::controller::Field;
+use panel_core::extra;
 use panel_core::text::Range;
 
 pub fn folder() -> Option<PathBuf> {
@@ -52,9 +53,13 @@ fn parts(app: &AppHandle) -> Result<(), String> {
     for l in ["en", "he"] {
         let a = app.clone();
         answers("a new language", move |tx| drop(tx.send(save_language(a.clone(), l.into(), a.state()))))??;
-        // The page looks for a change that it did not make itself every second and a half.
-        std::thread::sleep(Duration::from_millis(2500));
-        let shown = on_page(app, "setup", "document.documentElement.lang")?;
+        // The page looks for a change that it did not make itself every second and a half, and later on a busy computer.
+        let since = Instant::now();
+        let mut shown = String::new();
+        while shown != format!("{l:?}") && since.elapsed() < Duration::from_secs(12) {
+            std::thread::sleep(Duration::from_millis(500));
+            shown = on_page(app, "setup", "document.documentElement.lang")?;
+        }
         if shown != format!("{l:?}") {
             return Err(format!("the settings are in {shown} and not in {l}"));
         }
@@ -226,9 +231,16 @@ fn engine(app: &AppHandle) -> Result<(), String> {
         }
         std::thread::sleep(Duration::from_millis(200));
     }
-    let job = Job { ticket: 1, text: "See you tomorrow morning, how are you?".into(), from: Lang::En, to: Lang::Es, tone: Tone::Professional };
+    // The model once made a letter out of a greeting. Whatever it says to this, the panel must not show more than a greeting.
+    let hello = Job { ticket: 1, text: "היי שלו".into(), from: Lang::He, to: Lang::En, tone: Tone::Professional, plain: false };
+    let greeting = help::translate(server.as_ref(), &Names::new(&[]), &hello, &AtomicBool::new(false), &mut |_| {});
+    let job = Job { ticket: 1, text: "See you tomorrow morning, how are you?".into(), from: Lang::En, to: Lang::Es, tone: Tone::Professional, plain: false };
     let out = help::translate(server.as_ref(), &Names::new(&[]), &job, &AtomicBool::new(false), &mut |_| {});
     server.stop();
+    match greeting {
+        Some(Ok(t)) if !extra::added(&hello.text, &t, hello.from, hello.to, &Names::new(&[])) => println!("a greeting stays a greeting: {t}"),
+        other => return Err(format!("a greeting became {other:?}")),
+    }
     match out {
         Some(Ok(t)) if t.to_lowercase().contains("mañana") => {
             println!("the engine translated: {t}");

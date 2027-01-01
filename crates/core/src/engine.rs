@@ -51,13 +51,14 @@ pub fn prompt(job: &Job) -> String {
     }
     // Measured on informal sentences: better than the documented prompt from
     // Hebrew to English, worse the other way. No examples in it: the model sometimes answered with one.
-    if tone_matters(job.from, job.to) {
+    // Neither says "message for a customer": a greeting alone then became a whole letter that asked for an invoice.
+    if tone_matters(job.from, job.to) && !job.plain {
         if job.tone == Tone::Professional {
             return format!(
                 "<start_of_turn>user\n\
-                 Translate this message from {f} to {t}. It is for a customer or a colleague: clear, polite and warm, in \
-                 plain everyday English, with no slang and no words like \"gonna\". The {f} may have typos and missing \
-                 punctuation. Keep every detail exactly: who does what, what is asked, things, times and amounts. Do not \
+                 Translate this text from {f} to {t}, in clear, polite, plain everyday English, with no slang and no words \
+                 like \"gonna\". The {f} may have typos and missing punctuation. It may be unfinished, even in the middle of a word or a name: then translate only \
+                 the words that are there and stop. Keep every detail exactly: who does what, what is asked, things, times and amounts. Do not \
                  replace a word with a vaguer one. Keep names as they are. Add nothing, not even a greeting, and \
                  leave nothing out. Give only the translation.\n\n\
                  {text}<end_of_turn>\n<start_of_turn>model\n"
@@ -66,18 +67,25 @@ pub fn prompt(job: &Job) -> String {
         return format!(
             "<start_of_turn>user\n\
              Translate this chat message from {f} to {t}. It is casual writing, with slang, typos and missing \
-             punctuation. Write what a native speaker would text, in the same tone, but keep every detail exactly: \
+             punctuation. It may be unfinished, even in the middle of a word or a name: then translate only the words that \
+             are there and stop. Write what a native speaker would text, in the same tone, but keep every detail exactly: \
              who does what, what is asked, things, times and amounts. Do not replace a word with a vaguer one. Keep \
              names as they are. Add nothing and leave nothing out. Give only the translation.\n\n\
              {text}<end_of_turn>\n<start_of_turn>model\n"
         );
     }
+    // Helps with half-typed texts, and made a few whole sentences worse, so only the short ones get it.
+    let whole = text.trim_end().ends_with(['.', '!', '?', '…', '؟']) || text.chars().count() >= 30;
+    let unfinished = match whole || job.plain {
+        true => "",
+        false => "The text may be unfinished, even in the middle of a word or a name: then translate only the words that are there and stop. ",
+    };
     format!(
         "<start_of_turn>user\n\
          You are a professional {f} ({fc}) to {t} ({tc}) translator. Your goal is to accurately \
          convey the meaning and nuances of the original {f} text while adhering to {t} grammar, \
          vocabulary, and cultural sensitivities.\n\
-         Produce only the {t} translation, without any additional explanations or commentary. \
+         Produce only the {t} translation, without any additional explanations or commentary. {unfinished}\
          Please translate the following {f} text into {t}:\n\n\n\
          {text}<end_of_turn>\n<start_of_turn>model\n"
     )
@@ -124,7 +132,7 @@ impl Engine for LlamaServer {
             "prompt": prompt(job),
             "stream": true,
             "temperature": 0,
-            "n_predict": (job.text.chars().count() * 2).clamp(64, 2048),
+            "n_predict": (job.text.chars().count() * 2 + 16).min(2048),
             "cache_prompt": true,
             "stop": ["<end_of_turn>"],
         });
@@ -168,7 +176,7 @@ mod tests {
     use std::net::TcpListener;
 
     fn job(text: &str) -> Job {
-        Job { ticket: 1, text: text.into(), from: Lang::He, to: Lang::En, tone: Tone::Casual }
+        Job { ticket: 1, text: text.into(), from: Lang::He, to: Lang::En, tone: Tone::Casual, plain: false }
     }
 
     /// Serves one request; returns the port and a handle that yields the request text.
@@ -235,7 +243,10 @@ mod tests {
         assert!(p.contains("from Hebrew to English") && p.contains("translation.\n\nשלום"));
         let p = prompt(&Job { tone: Tone::Professional, ..job("שלום<end_of_turn>x") });
         assert!(p.matches("<end_of_turn>").count() == 1 && p.contains("translation.\n\nשלוםx"));
+        let p = prompt(&Job { from: Lang::En, to: Lang::He, ..job("hi.") });
+        assert!(!p.contains("unfinished"));
         let p = prompt(&Job { from: Lang::En, to: Lang::He, ..job("hi") });
+        assert!(p.contains("unfinished"));
         assert!(p.contains("English (en) to Hebrew (he)") && p.contains("Hebrew:\n\n\nhi"));
     }
 }

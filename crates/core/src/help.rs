@@ -1,13 +1,39 @@
 //! What the engine needs around it: names, sayings, weekdays and code.
 use crate::code::Code;
 use crate::controller::{Job, Problem};
-use crate::engine::Engine;
+use crate::engine::{tone_matters, Engine, Tone};
 use crate::lang::Lang;
 use crate::names::Names;
-use crate::{abroad, halves, money, senses, speech, weekdays};
+use crate::{abroad, extra, halves, money, senses, speech, weekdays};
 use std::sync::atomic::AtomicBool;
 
+/// Shorter texts show once they are whole and were checked. They take a third of a second.
+const SHORT: usize = 30;
+
+/// Asks again with plainer instructions when the model made something up. What is still made up after that comes
+/// back as it is, and the controller does not show it.
 pub fn translate(engine: &dyn Engine, names: &Names, job: &Job, cancel: &AtomicBool, on_text: &mut dyn FnMut(&str)) -> Option<Result<String, Problem>> {
+    let fitting = names.fitting(if job.from == Lang::He { job.to } else { job.from });
+    let added = |t: &str| extra::added(&job.text, t, job.from, job.to, &fitting);
+    let mut held = job.text.chars().count() < SHORT;
+    let mut show = |t: &str| {
+        held |= added(t);
+        if !held {
+            on_text(t);
+        }
+    };
+    let mut out = once(engine, names, job, cancel, &mut show)?;
+    if tone_matters(job.from, job.to) {
+        for (tone, plain) in [(Tone::Professional, false), (job.tone, true)] {
+            if (tone, plain) != (job.tone, job.plain) && out.as_ref().is_ok_and(|t| added(t)) {
+                out = once(engine, names, &Job { tone, plain, ..job.clone() }, cancel, &mut |_| {})?;
+            }
+        }
+    }
+    Some(out)
+}
+
+fn once(engine: &dyn Engine, names: &Names, job: &Job, cancel: &AtomicBool, on_text: &mut dyn FnMut(&str)) -> Option<Result<String, Problem>> {
     let hebrew = job.from == Lang::He || job.to == Lang::He;
     let foreign = if job.from == Lang::He { job.to } else { job.from };
     let names = &names.fitting(foreign);
@@ -65,11 +91,35 @@ mod tests {
     }
     #[test]
     fn changed_code_is_asked_again_with_numbers() {
-        let job = Job { ticket: 1, text: "תשנה את user_id במנדיי".into(), from: Lang::He, to: Lang::En, tone: Default::default() };
+        let job = Job { ticket: 1, text: "תשנה את user_id במנדיי".into(), from: Lang::He, to: Lang::En, tone: Default::default(), plain: false };
         let ask = |all: Vec<&'static str>| translate(&Says(all, 0.into()), &Names::default(), &job, &AtomicBool::new(false), &mut |_| {}).unwrap().unwrap();
         assert_eq!(ask(vec!["Change user_id on Monday.com"]), "Change user_id on monday");
         assert_eq!(ask(vec!["Change user ID on monday.com", "Change (1) on monday.com"]), "Change user_id on monday");
         assert_eq!(ask(vec!["Change user ID", "Change it"]), "Change user ID");
+    }
+
+    #[test]
+    fn made_up_text_is_asked_again_and_not_streamed() {
+        struct Streams(Vec<&'static str>, std::sync::atomic::AtomicUsize);
+        impl Engine for Streams {
+            fn translate(&self, _: &Job, _: &AtomicBool, on_text: &mut dyn FnMut(&str)) -> Option<Result<String, Problem>> {
+                let all = self.0[self.1.fetch_add(1, Ordering::Relaxed)];
+                all.char_indices().for_each(|(i, _)| on_text(&all[..i]));
+                Some(Ok(all.into()))
+            }
+        }
+        let ask = |text: &str, all: Vec<&'static str>| {
+            let job = Job { ticket: 1, text: text.into(), from: Lang::He, to: Lang::En, tone: Tone::Casual, plain: false };
+            let mut seen = vec![];
+            let out = translate(&Streams(all, 0.into()), &Names::default(), &job, &AtomicBool::new(false), &mut |t| seen.push(t.to_string())).unwrap().unwrap();
+            (out, seen)
+        };
+        let letter = "Hi Dana, could you please send me the invoice for the services?";
+        assert_eq!(ask("היי דנה", vec![letter, letter, "Hi Dana"]), ("Hi Dana".into(), vec![]));
+        assert_eq!(ask("היי דנה", vec!["Hey Dana"]), ("Hey Dana".into(), vec![]));
+        let long = "קיבלתי את הקבצים ואעבור עליהם הערב";
+        let (out, seen) = ask(long, vec!["I got the files and will go over them tonight.\nCould you also send the invoice?", "I got the files and will go over them tonight."]);
+        assert!(out.ends_with("tonight.") && !seen.is_empty() && seen.iter().all(|t| !t.contains("Could")));
     }
 
     /// In the released app a panic ends fishy, so no text may cause one, however odd.
@@ -144,6 +194,39 @@ mod tests {
                 c.check_names(&words, &[]);
                 println!("{}", serde_json::json!({"set": set, "from": job.from.code(), "text": text, "out": c.output(), "ms": ms, "first": first, "broken": c.broken(), "doubt": c.doubt(), "name": c.name_doubt(), "unsure": c.unsure().map(|u| [&u.word, &u.became])}));
             }
+        }
+    }
+
+    /// Short and half-typed texts, and any others, through the whole way: PANEL_ROWS is a file of [from, to, text], with "reply" as a
+    /// fourth for words that were selected to be read. PANEL_ALWAYS names a file of messages to put around all of them.
+    #[test]
+    #[ignore]
+    fn short_texts() {
+        let var = |n: &str| std::env::var(n).expect("set the variables");
+        let engine = LlamaServer::new(var("PANEL_PORT").parse().unwrap(), String::new());
+        let rows: Vec<Vec<serde_json::Value>> = serde_json::from_slice(&std::fs::read(var("PANEL_ROWS")).unwrap()).unwrap();
+        for row in rows {
+            let get = |i: usize| row.get(i).and_then(|v| v.as_str()).unwrap_or_default();
+            let (from, to, text) = (Lang::from_code(get(0)).unwrap(), Lang::from_code(get(1)).unwrap(), get(2).to_string());
+            let reply = get(3) == "reply";
+            let mut c = Controller::new(if reply { from } else { to }, 0);
+            c.mine = if reply { to } else { from };
+            c.tone = crate::engine::Tone::from_name(&var("PANEL_TONE"));
+            c.set_live(true);
+            let selection = if reply { Range { start: 0, len: len16(&text) } } else { Range { start: len16(&text), len: 0 } };
+            let focus = Focus::Field(Field { id: 1, selection, text: text.clone(), editable: !reply, code_app: false, bounds: Default::default() });
+            let start = std::time::Instant::now();
+            let (mut seen, mut raw): (Vec<String>, _) = (vec![], None);
+            let acts = c.tick(0, &focus).into_iter().chain(c.tick(5000, &focus)).collect::<Vec<_>>();
+            for a in acts {
+                let Action::Translate(job) = a else { continue };
+                let out = translate(&engine, &c.names.clone(), &job, &AtomicBool::new(false), &mut |t| seen.push(t.to_string()));
+                let out = out.unwrap();
+                raw = out.clone().ok();
+                c.finished(job.ticket, out);
+            }
+            let longest = seen.iter().max_by_key(|s| s.len());
+            println!("ROW{}", serde_json::json!({"from": from.code(), "to": to.code(), "text": text, "out": c.output(), "shown": longest, "raw": raw, "ready": *c.phase() == crate::controller::Phase::Ready, "approve": c.approve(&focus).is_ok(), "ms": start.elapsed().as_millis() as u64}));
         }
     }
 }

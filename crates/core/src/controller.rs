@@ -5,7 +5,7 @@ use crate::engine::Tone;
 use crate::lang::{is_hebrew, Lang};
 use crate::place::Rect;
 use crate::names::{Names, Unsure};
-use crate::{facts, speech};
+use crate::{extra, facts, speech};
 use crate::text::{len16, paragraph_at, same_text, slice, splice, Range};
 use serde::Serialize;
 
@@ -97,6 +97,8 @@ pub struct Job {
     pub from: Lang,
     pub to: Lang,
     pub tone: Tone,
+    /// Ask with the plain instruction, after the one for the tone made something up.
+    pub plain: bool,
 }
 
 /// What to write, and what must be in the field right before writing it.
@@ -319,6 +321,7 @@ impl Controller {
                     from: s.from,
                     to: s.to,
                     tone: self.tone,
+                    plain: false,
                 }));
             }
         }
@@ -344,6 +347,8 @@ impl Controller {
             return false;
         }
         match result {
+            // Not shown and not written anywhere. The next letter asks again.
+            Ok(t) if self.subject.as_ref().is_some_and(|s| extra::added(&s.source, &t, s.from, s.to, &self.names.fitting(s.foreign()))) => self.hold(),
             Ok(t) if !t.trim().is_empty() => {
                 self.output = t.trim().to_string();
                 self.broken = self.subject.as_ref().is_some_and(|s| !speech::intact(&s.source, &self.output));
@@ -479,6 +484,20 @@ mod tests {
         let j = job(c.tick(350, &f)).unwrap();
         c.partial(j.ticket, "See you");
         assert_eq!(c.approve(&f), Err(Refusal::NothingReady));
+    }
+
+    #[test]
+    fn a_made_up_translation_is_never_shown_or_written() {
+        let mut c = live();
+        let f = field("היי שלו");
+        ready(&mut c, &f, "Hi Shlomo, could you please send me the invoice?");
+        assert!(*c.phase() == Phase::Hidden && c.output().is_empty() && !c.wants_approval());
+        assert_eq!(c.approve(&f), Err(Refusal::NothingReady));
+        assert!(c.tick(2000, &f).is_empty());
+        let f = field("היי שלומי");
+        c.tick(2100, &f);
+        let j = job(c.tick(2500, &f)).unwrap();
+        assert!(c.finished(j.ticket, Ok("Hi Shlomi".into())) && c.approve(&f).is_ok());
     }
 
     #[test]
