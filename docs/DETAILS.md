@@ -12,6 +12,7 @@ What the [front page](../README.md) leaves out.
 - [What it reads and keeps](#what-it-reads-and-keeps)
 - [Build and sign](#build-and-sign)
 - [How the code is laid out](#how-the-code-is-laid-out)
+- [Windows](#windows)
 - [Remove](#remove)
 
 ## Check the download
@@ -21,6 +22,11 @@ From the [Releases page](https://github.com/fincat-boop/little-fishy/releases), 
 is the one that was published. It should answer `OK`:
 
     cd ~/Downloads && shasum -a 256 -c little-fishy-0.2.0-arm64.dmg.sha256
+
+On Windows, run this in PowerShell, and compare the answer with the `.sha256` file beside the installer. Capital and small
+letters are the same here:
+
+    Get-FileHash ~\Downloads\little-fishy-0.2.0-windows-x64.exe
 
 ## The first start
 
@@ -40,13 +46,13 @@ fishy. If you used it in Hebrew, My language stays Hebrew and the first window d
 
 ## All the shortcuts
 
-| | Shortcut |
-| --- | --- |
-| Turn live translation on or off | ⌃⌥T |
-| Replace your text with the translation | ⌃⌥R |
-| Turn it off while the panel shows | Esc |
-| Fix the keyboard language of the selection, or of the wrong words in the paragraph you are in | ⇧⌘H |
-| Take back a fix, right after it | ⌘Z |
+| | Mac | Windows |
+| --- | --- | --- |
+| Turn live translation on or off | ⌃⌥T | Ctrl+Alt+T |
+| Replace your text with the translation | ⌃⌥R | Ctrl+Alt+R |
+| Turn it off while the panel shows | Esc | Esc |
+| Fix the keyboard language of the selection, or of the wrong words in the paragraph you are in | ⇧⌘H | Ctrl+Shift+H |
+| Take back a fix, right after it | ⌘Z | Ctrl+Z |
 
 All except Esc can be changed in the settings, under Shortcuts.
 
@@ -125,7 +131,24 @@ Accessibility permission again; to avoid that, sign with an identity of your own
 
 `bench/` holds invented sentences for comparing models.
 
+## Windows
+
+- It installs for you alone, without administrator rights, and lives in the notification area, near the clock. Opening it again
+  shows the settings.
+- Windows 11 has WebView2, the part of Microsoft Edge that draws the windows. Where it is missing, the installer downloads it
+  from Microsoft.
+- Windows asks for no permission. Any program on it can read text fields and key presses, so little fishy can too.
+  [What it reads](../README.md#what-it-can-read) is the same as on the Mac.
+- Keyboard fixing by itself needs Windows' own dictionaries for both languages, which come with the languages in Windows'
+  settings. The shortcut works without them.
+- The x64 version translates on the graphics card where the computer has one that supports Vulkan, and otherwise on the
+  processor. The ARM version uses the processor.
+- The program is built by [a workflow](../.github/workflows/windows.yml) in this repository, which then installs it and tries it
+  in real windows (`tools/windows/check.py`).
+
 ## Remove
 
 Quit little fishy from the menu bar and move it to the Trash. Delete `~/Library/Application Support/local.fishy.translate`,
 which holds the settings and the model, and remove little fishy under System Settings → Privacy & Security → Accessibility.
+
+On Windows, uninstall it under Settings → Apps, and delete the folder `%APPDATA%\local.fishy.translate`.

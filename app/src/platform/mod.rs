@@ -8,9 +8,18 @@ mod keyboard;
 #[cfg(target_os = "macos")]
 pub use {keyboard::*, macos::*};
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+#[path = "windows.rs"]
+mod win;
+#[cfg(windows)]
+#[path = "windows_keyboard.rs"]
+mod keyboard;
+#[cfg(windows)]
+pub use {keyboard::*, win::*};
+
+#[cfg(not(any(target_os = "macos", windows)))]
 mod stub;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub use stub::*;
 
 /// The bundle identifier before the first public version. The one in use is in tauri.conf.json.

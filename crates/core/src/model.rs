@@ -88,15 +88,31 @@ impl<W: Write> Write for Hashed<W> {
 /// Runs a program that must not outlive the app, even if the app crashes: a small shell holds a pipe from
 /// the app and stops the program when the pipe closes. Ends with the program's own exit code.
 pub fn guarded(program: &Path) -> Command {
-    if cfg!(windows) {
-        return Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut c = Command::new(program);
+        // CREATE_NO_WINDOW. What ends it together with the app is `tie`.
+        c.creation_flags(0x0800_0000).stdin(Stdio::null());
+        return c;
     }
+    #[cfg(not(windows))]
+    {
     let mut c = Command::new("/bin/sh");
     let script = "exec 3<&0; \"$@\" </dev/null 3<&- & p=$!
         { read -r _ <&3; kill $p; sleep 3; kill -9 $p; } 2>/dev/null & r=$!
         exec 3<&-; wait $p; s=$?; kill $r 2>/dev/null; exit $s";
     c.args(["-c", script, "fishy-guard"]).arg(program).stdin(Stdio::piped());
     c
+    }
+}
+
+/// On Windows a shell cannot guard a program, so the app gives a function here that ties it to the app.
+pub static TIE: std::sync::OnceLock<fn(&std::process::Child)> = std::sync::OnceLock::new();
+pub fn tie(child: &std::process::Child) {
+    if let Some(f) = TIE.get() {
+        f(child);
+    }
 }
 
 /// Downloads, checks and prepares the model in `dir`. A download that was cut short goes on from where it
@@ -159,8 +175,9 @@ fn download(source: &Source, part: &Path, cancel: &AtomicBool, on: &dyn Fn(u64))
         if fresh {
             let _ = std::fs::remove_file(part);
         }
-        let curl = if cfg!(windows) { "curl.exe" } else { "/usr/bin/curl" };
-        let mut child = guarded(Path::new(curl))
+        // With its whole path, so that no other program of that name is started.
+        let curl = if cfg!(windows) { Path::new(&std::env::var_os("SystemRoot").unwrap_or("C:\\Windows".into())).join("System32\\curl.exe") } else { "/usr/bin/curl".into() };
+        let mut child = guarded(&curl)
             // First, so that a .curlrc changes nothing.
             .arg("-q")
             .args(["--silent", "--fail", "--location", "--max-redirs", "5", "--proto", only, "--proto-redir", only])
@@ -171,6 +188,7 @@ fn download(source: &Source, part: &Path, cancel: &AtomicBool, on: &dyn Fn(u64))
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()?;
+        tie(&child);
         let code = loop {
             if let Some(s) = child.try_wait()? {
                 break s.code();
@@ -180,6 +198,9 @@ fn download(source: &Source, part: &Path, cancel: &AtomicBool, on: &dyn Fn(u64))
             let stop = cancel.load(Ordering::Relaxed);
             if stop || n > source.size {
                 drop(child.stdin.take());
+                if cfg!(windows) {
+                    let _ = child.kill();
+                }
                 let _ = child.wait();
                 if stop {
                     return Err(Failure::Cancelled);

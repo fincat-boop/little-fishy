@@ -2,9 +2,9 @@
 
 <h1 align="center">little fishy</h1>
 
-<p align="center"><b>Type in English. Send in Spanish. Translated on your Mac.</b></p>
+<p align="center"><b>Type in English. Send in Spanish. Translated on your computer.</b></p>
 
-<p align="center"><a href="https://github.com/fincat-boop/little-fishy/releases">Download for Mac</a> · free, open source, beta</p>
+<p align="center"><a href="https://github.com/fincat-boop/little-fishy/releases">Download for Mac or Windows</a> · free, open source, beta</p>
 
 ![Typing in English, with the Spanish translation in a small panel](docs/panel.png)
 
@@ -15,7 +15,7 @@ Got a reply in Spanish? Select it, and the panel shows it in your language.
 
 ## 100% on your computer
 
-- **Your words stay on your Mac.** The translation model runs there, not on a server.
+- **Your words stay with you.** The translation model runs there, not on a server.
 - **No account, no cloud, no statistics.**
 - **It works offline.** The only download is the translation model, once, when you click the button.
 - **Nothing you type or translate is saved**, in a file or in a log. Only your settings are, with the names that you teach it.
@@ -41,6 +41,10 @@ These notes come from reading 26 invented sentences in each language, not from a
 
 ## Get started
 
+On Windows? [Go to the Windows steps](#windows).
+
+### Mac
+
 You need a Mac with Apple silicon (M1 or later), macOS 14 or later, and about 7 GB free while it installs.
 
 1. Download `little-fishy-0.2.0-arm64.dmg` from the [Releases page](https://github.com/fincat-boop/little-fishy/releases)
@@ -52,15 +56,31 @@ You need a Mac with Apple silicon (M1 or later), macOS 14 or later, and about 7 
 4. Allow **Accessibility**. little fishy needs it to read and replace text in other apps.
 5. Read the model's terms and download the model: 3.3 GB once, of which 2.5 GB stays.
 
+<a name="windows"></a>
+
+### Windows
+
+The Windows version is new. You need Windows 11 and about 7 GB free while it installs.
+
+1. Download the installer from the [Releases page](https://github.com/fincat-boop/little-fishy/releases):
+   `little-fishy-0.2.0-windows-x64.exe` for most computers, or `little-fishy-0.2.0-windows-arm64.exe` for Windows on ARM
+   ([how to check the file](docs/DETAILS.md#check-the-download)).
+2. Open it. Windows may warn you, because this beta is not signed. If you trust it, click **More info**, then **Run
+   anyway**. Prefer not to? [Build it yourself](#build-it-yourself).
+3. Choose the language you write in, and say hello to the fish.
+4. Read the model's terms and download the model: 3.3 GB once, of which 2.5 GB stays.
+
 <img src="docs/welcome.gif" width="360" alt="The first window: a green fish swims above the question, My language">
 
-Then press the first shortcut below and start typing.
+### Start typing
 
-| | |
-| --- | --- |
-| Turn live translation on or off | ⌃⌥T |
-| Replace your text with the translation | ⌃⌥R |
-| Turn it off while the panel shows | Esc |
+Press the first shortcut and start typing.
+
+| | Mac | Windows |
+| --- | --- | --- |
+| Turn live translation on or off | ⌃⌥T | Ctrl+Alt+T |
+| Replace your text with the translation | ⌃⌥R | Ctrl+Alt+R |
+| Turn it off while the panel shows | Esc | Esc |
 
 Live translation is off each time little fishy starts. You can change the first two shortcuts in the settings, and drag the
 panel to where you like it.
@@ -92,14 +112,16 @@ In some apps little fishy has to copy and paste to read or replace text. It puts
 
 ## Early days
 
-- This is a beta, used on one Mac so far. The download has not been tried on another one.
+- This is a beta. The Mac version has been used on one Mac so far, and its download has not been tried on another one.
 - Writing in English is new in this version and has not been in daily use yet.
-- Tested in TextEdit and in web text fields. Not yet tested in WhatsApp, Mail or Gmail, in every browser, in full-screen
+- On the Mac, tested in TextEdit and in web text fields. Not yet tested in WhatsApp, Mail or Gmail, in every browser, in full-screen
   apps, or with several displays.
 - Short, unfinished phrases are where it most often misunderstands. In the middle of a word it can guess wrong.
 - The model takes about 2.8 GB of memory while it runs. A Mac with 8 GB will feel it.
 - On an Apple M5, a short sentence is ready about a second after you stop typing. Older Macs are slower.
-- A Windows version is being worked on.
+- The Windows version is newer still. It was tested in plain text boxes and in web text fields, on GitHub's Windows machine and
+  on one Windows 11 on ARM. Not yet tested: a computer with a graphics card, WhatsApp, Gmail, Outlook, Windows 10, or several
+  displays.
 
 Something off? [Open an issue](https://github.com/fincat-boop/little-fishy/issues). Please leave private text out of it.
 
@@ -110,6 +132,10 @@ Needs [Rust](https://rustup.rs), Node, Python 3 and Apple's Command Line Tools (
     tools/fetch-engine.sh   # llama.cpp's official build, fixed version and hash
     cargo test --workspace
     tools/build.sh          # target/release/bundle/dmg/
+
+On Windows it needs Rust, Node and Visual Studio's C++ tools. The installer ends up in `target`:
+
+    tools\windows\build.ps1              # or: -Arch arm64
 
 Checking the download, every shortcut, keyboard fixing, moving from fishy 0.1, removing the app, signing your own build and
 how the code is laid out: [docs/DETAILS.md](docs/DETAILS.md).
@@ -123,4 +149,4 @@ to the [Gemma Terms of Use](https://gemma.ai/resources/terms/), including its
 [prohibited uses](https://gemma.ai/resources/prohibited-use/). It runs on [llama.cpp](https://github.com/ggml-org/llama.cpp).
 little fishy is an independent project; Google did not make or endorse it. Keyboard fixing follows
 [HebrewLayoutFixer](https://github.com/fincat-boop/hebrew-layout-fixer), by the same author. Everything else:
-[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), and [for Windows](THIRD-PARTY-NOTICES-windows.md).

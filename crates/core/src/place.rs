@@ -82,6 +82,35 @@ fn inside((x, y): (f64, f64), (w, h): (f64, f64), s: Rect, gap: f64) -> (f64, f6
     (clamp(x, s.x + gap, s.x + s.w - w - gap), clamp(y, s.y + gap, s.y + s.h - h - gap))
 }
 
+/// A screen on Windows, in pixels. In points each screen keeps its corner and shrinks by its own scale. Screens
+/// then never overlap, and every point belongs to one of them.
+#[derive(Clone, Copy, Debug)]
+pub struct Display {
+    pub whole: Rect,
+    /// Without the taskbar.
+    pub free: Rect,
+    pub scale: f64,
+}
+impl Display {
+    pub fn points(&self, r: Rect) -> Rect {
+        let (o, s) = (self.whole, self.scale);
+        Rect { x: o.x + (r.x - o.x) / s, y: o.y + (r.y - o.y) / s, w: r.w / s, h: r.h / s }
+    }
+    fn pixels(&self, r: Rect) -> Rect {
+        let (o, s) = (self.whole, self.scale);
+        Rect { x: o.x + (r.x - o.x) * s, y: o.y + (r.y - o.y) * s, w: r.w * s, h: r.h * s }
+    }
+    /// By the screen that holds the middle of `r`, or the nearest one.
+    pub fn to_points(r: Rect, all: &[Display]) -> Rect {
+        let by = |d: &&Display| d.whole.distance(r.center());
+        all.iter().min_by(|a, b| by(a).total_cmp(&by(b))).map_or(r, |d| d.points(r))
+    }
+    pub fn to_pixels(r: Rect, all: &[Display]) -> Rect {
+        let by = |d: &&Display| d.points(d.whole).distance(r.center());
+        all.iter().min_by(|a, b| by(a).total_cmp(&by(b))).map_or(r, |d| d.pixels(r))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -126,5 +155,17 @@ mod tests {
         assert_eq!(fixed(a, (200.0, 40.0), &[S]), (0.0, 860.0));
         assert_eq!(fixed(a, (200.0, 40.0), &[LEFT, S]), (-1800.0, 1000.0));
         assert_eq!(fixed(a, (200.0, 40.0), &[]), (0.0, 860.0));
+    }
+    #[test]
+    fn screens_with_different_scales_keep_apart() {
+        let d = |x, y, w, h, scale| Display { whole: r(x, y, w, h), free: r(x, y, w, h - 48.0), scale };
+        // A laptop at 200%, a plain screen on its right and one at 150% on its left.
+        let all = [d(0.0, 0.0, 3840.0, 2160.0, 2.0), d(3840.0, 300.0, 1920.0, 1080.0, 1.0), d(-2560.0, 0.0, 2560.0, 1440.0, 1.5)];
+        assert_eq!(all[0].points(all[0].free), r(0.0, 0.0, 1920.0, 1056.0));
+        for pixels in [r(3000.0, 2000.0, 400.0, 60.0), r(3900.0, 320.0, 400.0, 60.0), r(-1060.0, 900.0, 600.0, 90.0)] {
+            let points = Display::to_points(pixels, &all);
+            assert_eq!(Display::to_pixels(points, &all), pixels);
+        }
+        assert_eq!(Display::to_points(r(1.0, 2.0, 3.0, 4.0), &[]), r(1.0, 2.0, 3.0, 4.0));
     }
 }

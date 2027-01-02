@@ -25,7 +25,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem};
-use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 const POLL: Duration = Duration::from_millis(100);
@@ -262,6 +262,15 @@ fn main() {
                 keyboard: Held::default(),
                 live: AtomicBool::new(false),
             });
+            #[cfg(windows)]
+            {
+                let _ = model::TIE.set(platform::tie);
+                let again = app.handle().clone();
+                platform::on_open_again(move || {
+                    let app = again.clone();
+                    let _ = again.run_on_main_thread(move || open_setup(&app));
+                });
+            }
             // After the state is there, because the panel asks for its texts at once.
             build_windows(app.handle(), tx.clone())?;
             let no_model = server.model().is_none();
@@ -310,7 +319,8 @@ fn build_windows(app: &AppHandle, tx: Sender<Msg>) -> tauri::Result<()> {
         .inner_size(160.0, 44.0)
         .decorations(false)
         .transparent(true)
-        .shadow(true)
+        // On Windows a shadow brings a frame around the page, which then no longer fits.
+        .shadow(cfg!(not(windows)))
         .always_on_top(true)
         .skip_taskbar(true)
         .focused(false)
@@ -388,6 +398,7 @@ fn plain_window(app: &AppHandle, label: &str, (width, height): (f64, f64), visib
         .inner_size(width, height)
         .center()
         .resizable(false)
+        .maximizable(false)
         // Shown once the window has its colour. The page draws nothing of its own before it is ready.
         .visible(false)
         .focused(visible)
@@ -436,7 +447,7 @@ fn build_tray(app: &AppHandle, tx: Sender<Msg>, mine: Lang, auto: bool, visible:
         return Ok(labels);
     }
     tauri::tray::TrayIconBuilder::with_id("tray")
-        .icon_templated(tauri::include_image!("icons/tray.png"))
+        .icon_templated(tray_icon())
         .menu(&menu)
         .on_menu_event(move |app, e| match e.id().as_ref() {
             "toggle" => drop(tx.send(Msg::Toggle)),
@@ -460,6 +471,17 @@ fn build_tray(app: &AppHandle, tx: Sender<Msg>, mine: Lang, auto: bool, visible:
     Ok(labels)
 }
 
+/// Black, which the Mac recolours by itself. On a dark Windows taskbar it has to be white.
+fn tray_icon() -> tauri::image::Image<'static> {
+    let icon = tauri::include_image!("icons/tray.png");
+    #[cfg(windows)]
+    if !platform::light_taskbar() {
+        let white = icon.rgba().chunks_exact(4).flat_map(|p| [255 - p[0], 255 - p[1], 255 - p[2], p[3]]).collect();
+        return tauri::image::Image::new_owned(white, icon.width(), icon.height());
+    }
+    icon
+}
+
 fn bind_shortcuts(app: &AppHandle, s: &Settings, other: bool, tx: &Sender<Msg>) -> Result<(), String> {
     let keys = app.global_shortcut();
     keys.unregister_all().map_err(|e| e.to_string())?;
@@ -478,7 +500,11 @@ fn bind(app: &AppHandle, combo: &str, what: Bound, tx: &Sender<Msg>, mine: Lang)
     // On release: by then the app underneath no longer sees the shortcut's own key. A release alone
     // does not count, because a shortcut is recorded and bound while its keys are still held.
     let bound = app.global_shortcut().on_shortcut(combo, move |_, _, e| match e.state {
-        ShortcutState::Pressed => down.store(true, Ordering::Relaxed),
+        ShortcutState::Pressed => {
+            #[cfg(windows)]
+            platform::shortcut_pressed();
+            down.store(true, Ordering::Relaxed);
+        }
         ShortcutState::Released if down.swap(false, Ordering::Relaxed) => {
             let _ = tx.send(match what {
                 Bound::Toggle => Msg::Toggle,
@@ -614,7 +640,7 @@ fn run(app: AppHandle, languages: (Lang, Lang), tone: Tone, names: Names, server
                 if let Some((r, to)) = fixed.take() {
                     platform::writing(&app, true);
                     let done = match native.focus() {
-                        Focus::Field(f) if f.id == r.field && panel_core::text::same_text(&f.text, &r.after) => native.replace(&Replacement { before: f.text.clone(), ..r }),
+                        Focus::Field(f) if f.id == r.field && panel_core::text::same_text(&f.text, &r.before) => native.replace(&Replacement { before: f.text.clone(), ..r }),
                         _ => Written::No,
                     };
                     platform::writing(&app, false);
@@ -855,12 +881,18 @@ fn draw(app: &AppHandle, next: Option<View>, field: Rect, shown: &mut Option<Sho
     if shown.as_ref().is_none_or(|s| s.view != view) {
         let _ = app.emit_to("panel", "state", &view);
     }
+    #[cfg(not(windows))]
     if shown.as_ref().is_none_or(|s| s.size != size) {
-        let _ = panel.set_size(LogicalSize::new(size.0, size.1));
+        let _ = panel.set_size(tauri::LogicalSize::new(size.0, size.1));
+    }
+    #[cfg(windows)]
+    if shown.as_ref().is_none_or(|s| s.at != at || s.size != size) {
+        platform::place(&panel, at, size);
     }
     // Always after a new size, because a window grows from its top left corner.
+    #[cfg(not(windows))]
     if shown.as_ref().is_none_or(|s| s.at != at || s.size != size) {
-        let _ = panel.set_position(LogicalPosition::new(at.0, at.1));
+        let _ = panel.set_position(tauri::LogicalPosition::new(at.0, at.1));
     }
     if shown.is_none() {
         platform::show_panel(&panel);
@@ -870,6 +902,11 @@ fn draw(app: &AppHandle, next: Option<View>, field: Rect, shown: &mut Option<Sho
     *shown = Some(Shown { view, at, size });
 }
 
+#[cfg(windows)]
+fn screens(_: &tauri::WebviewWindow) -> Vec<Rect> {
+    platform::screens()
+}
+#[cfg(not(windows))]
 fn screens(panel: &tauri::WebviewWindow) -> Vec<Rect> {
     let list = panel.available_monitors().unwrap_or_default();
     list.iter()
@@ -964,6 +1001,8 @@ fn stop_model(shared: State<Shared>) {
 
 #[derive(Serialize)]
 struct SetupState {
+    /// Whether this system asks for a permission at all.
+    asks: bool,
     trusted: bool,
     engine: bool,
     model: bool,
@@ -1003,6 +1042,7 @@ fn setup_state(shared: State<Shared>) -> SetupState {
         modifiers: shortcut::modifiers(MAC),
         guess: shared.guess.get(),
         teach: shared.teach.swap(false, Ordering::Relaxed),
+        asks: MAC,
         trusted: Native::new().trusted(),
         engine: shared.server.ready(),
         model: shared.server.model().is_some(),

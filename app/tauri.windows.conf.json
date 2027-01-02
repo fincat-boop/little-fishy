@@ -1,0 +1,9 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "targets": ["nsis"],
+    "resources": { "../THIRD-PARTY-NOTICES.md": null, "../THIRD-PARTY-NOTICES-windows.md": "THIRD-PARTY-NOTICES.md" },
+    "icon": ["icons/icon.ico", "icons/icon.png"],
+    "windows": { "nsis": { "installMode": "currentUser" } }
+  }
+}

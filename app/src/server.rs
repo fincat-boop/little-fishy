@@ -59,7 +59,9 @@ impl Server {
         starts.retain(|t| t.elapsed() < WITHIN);
         if starts.len() < STARTS {
             starts.push(Instant::now());
-            *slot = start(binary, &model);
+            // On Windows the graphics driver may be what ended it, so the next time without it.
+            let graphics = !(cfg!(windows) && starts.len() > 1);
+            *slot = start(binary, &model, graphics);
         }
     }
 
@@ -121,7 +123,7 @@ impl Engine for Server {
     }
 }
 
-fn start(binary: &Path, model: &Path) -> Option<Running> {
+fn start(binary: &Path, model: &Path, graphics: bool) -> Option<Running> {
     let key = random_key()?;
     let port = TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).ok()?.port();
     let mut command = guarded(binary);
@@ -133,9 +135,13 @@ fn start(binary: &Path, model: &Path) -> Option<Running> {
         .arg("--model")
         .arg(model)
         .args(["--host", "127.0.0.1", "--port", &port.to_string()])
-        .args(["--ctx-size", "4096", "--parallel", "1", "--n-gpu-layers", "99", "--offline", "--no-webui", "--log-disable"])
+        .args(if graphics { &["--n-gpu-layers", "99"][..] } else { &["--device", "none"] })
+        .args(["--ctx-size", "4096", "--parallel", "1", "--offline", "--no-webui", "--log-disable"])
         // No endpoint that shows prompts, and no store of old ones in memory.
         .args(["--no-slots", "--cache-ram", "0"])
+        // Keeps the instructions between texts, or the whole of them is read again each time: without a graphics card that is half
+        // of the wait. Takes some 400 MB more.
+        .args(if cfg!(windows) { &["--swa-full"][..] } else { &[] })
         // Through the environment, because other users can see command lines.
         .env("LLAMA_API_KEY", &key)
         // Its log can contain prompts, so it goes nowhere.
@@ -143,6 +149,7 @@ fn start(binary: &Path, model: &Path) -> Option<Running> {
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
+    panel_core::model::tie(&child);
     Some(Running { child, engine: Arc::new(LlamaServer::new(port, key)), since: Instant::now() })
 }
 
@@ -168,7 +175,7 @@ fn random_key() -> Option<String> {
     Some(b.iter().map(|x| format!("{x:02x}")).collect())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;

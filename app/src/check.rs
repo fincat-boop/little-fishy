@@ -133,6 +133,10 @@ fn welcome(app: &AppHandle, answer: &str) -> Result<(), String> {
 
 /// The title bar and the page are white, and black in dark mode, also when the mode changes while the window is open.
 fn colours(app: &AppHandle, window: &'static str) -> Result<(), String> {
+    // Elsewhere a hidden window cannot be measured. tools/windows/check.py looks at the real ones.
+    if !cfg!(target_os = "macos") {
+        return Ok(());
+    }
     for dark in [true, false, true] {
         on_window(app, window, move |w, tx| {
             platform::try_mode(w, dark);
@@ -226,7 +230,7 @@ fn engine(app: &AppHandle) -> Result<(), String> {
     }
     let since = Instant::now();
     while !server.ready() {
-        if since.elapsed() > Duration::from_secs(60) {
+        if since.elapsed() > Duration::from_secs(if cfg!(windows) { 180 } else { 60 }) {
             return Err("the engine did not start".into());
         }
         std::thread::sleep(Duration::from_millis(200));

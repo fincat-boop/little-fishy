@@ -1,24 +1,29 @@
 #!/usr/bin/env python3
 """Prints THIRD-PARTY-NOTICES.md: everything inside the app that others wrote, with its licence texts.
+With --windows, the same for the Windows app: THIRD-PARTY-NOTICES-windows.md.
 Reads the crates that Cargo already has; run any cargo build first."""
 import hashlib, json, pathlib, subprocess, sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-TARGET = "aarch64-apple-darwin"
+WINDOWS = "--windows" in sys.argv
+TARGETS = ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"] if WINDOWS else ["aarch64-apple-darwin"]
 
-meta = json.loads(subprocess.check_output(
-    ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", TARGET], cwd=ROOT))
-nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
-packages = {p["id"]: p for p in meta["packages"]}
-# What ends up in the program: no build scripts, no tests.
-seen, todo = set(), [p for p in meta["workspace_members"]]
-while todo:
-    i = todo.pop()
-    if i in seen:
-        continue
-    seen.add(i)
-    todo += [d["pkg"] for d in nodes[i]["deps"] if any(k["kind"] is None for k in d["dep_kinds"])]
-crates = sorted((packages[i] for i in seen if packages[i]["source"]), key=lambda p: (p["name"], p["version"]))
+used = {}
+for target in TARGETS:
+    meta = json.loads(subprocess.check_output(
+        ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", target], cwd=ROOT))
+    nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
+    packages = {p["id"]: p for p in meta["packages"]}
+    # What ends up in the program: no build scripts, no tests.
+    seen, todo = set(), [p for p in meta["workspace_members"]]
+    while todo:
+        i = todo.pop()
+        if i in seen:
+            continue
+        seen.add(i)
+        todo += [d["pkg"] for d in nodes[i]["deps"] if any(k["kind"] is None for k in d["dep_kinds"])]
+    used.update((i, packages[i]) for i in seen if packages[i]["source"])
+crates = sorted(used.values(), key=lambda p: (p["name"], p["version"]))
 
 out = ["# Third-party notices", "",
 "little fishy itself is under the licence in `LICENSE`. This file lists the work of others that little fishy contains or uses.", "",
@@ -33,11 +38,16 @@ out = ["# Third-party notices", "",
 "The keyboard layout correction follows HebrewLayoutFixer, https://github.com/fincat-boop/hebrew-layout-fixer,",
 "by the same author. MIT License, Copyright (c) 2026 HebrewLayoutFixer contributors.", "",
 "## The translation engine", "",
-"`Contents/Resources/engine` holds the official macOS build of llama.cpp, https://github.com/ggml-org/llama.cpp,",
-"at the version named in `tools/fetch-engine.sh`. It contains the parts below. SHA-1 by Steve Reid and SHA-256 by",
+*(["The folder `engine` holds the official Windows build of llama.cpp, https://github.com/ggml-org/llama.cpp,",
+"at the version named in `tools/windows/build.ps1`. Beside it are Microsoft's C++ runtime files msvcp140.dll, vcruntime140.dll and",
+"vcruntime140_1.dll, which are Microsoft's and come with Visual Studio under its terms for redistributable code. libomp.dll",
+"is LLVM's OpenMP library. llama.cpp contains"] if WINDOWS else
+["`Contents/Resources/engine` holds the official macOS build of llama.cpp, https://github.com/ggml-org/llama.cpp,",
+"at the version named in `tools/fetch-engine.sh`. It contains"]), "the parts below. SHA-1 by Steve Reid and SHA-256 by",
 "Igor Pavlov, also inside, are in the public domain.", ""]
 engine = [("llama.cpp and ggml", ROOT / "vendor/engine/LICENSE-llama.cpp")] + \
-    [(f.stem, f) for f in sorted((ROOT / "licenses").glob("*.txt"))]
+    [(f.stem, f) for f in sorted((ROOT / "licenses").glob("*.txt"))] + \
+    [(f.stem, f) for f in sorted((ROOT / "licenses/windows").glob("*.txt")) if WINDOWS]
 for name, file in engine:
     out += [f"### {name}", "", "```text", file.read_text().strip(), "```", ""]
 

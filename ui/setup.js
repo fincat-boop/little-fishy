@@ -45,6 +45,7 @@ async function refresh() {
   $("mine").value = mine;
   $("permission").hidden = s.trusted;
   $("granted").hidden = !s.trusted;
+  $("granted-row").hidden = s.asks === false;
   $("engine").textContent = t(s.engine ? "engine.on" : "engine.off");
   $("engine").classList.toggle("off", !s.engine);
   $("engine-note").textContent = s.engine ? "" : t(s.model ? "engine.loading" : "engine.none");
