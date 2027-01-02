@@ -71,7 +71,8 @@ The Windows version is new. You need Windows 11 and about 7 GB free while it ins
 3. Choose the language you write in, and say hello to the fish.
 4. Read the model's terms and download the model: 3.3 GB once, of which 2.5 GB stays.
 
-Translation runs on your own computer, so the stronger your graphics card, the faster it is.
+Translation runs on your own computer, so the stronger your graphics card, the faster it is. The ARM
+version uses the processor.
 
 <img src="docs/welcome.gif" width="360" alt="The first window: a green fish swims above the question, My language">
 

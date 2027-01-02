@@ -52,7 +52,10 @@ fishy. If you used it in Hebrew, My language stays Hebrew and the first window d
 | Replace your text with the translation | ⌃⌥R | Ctrl+Alt+R |
 | Turn it off while the panel shows | Esc | Esc |
 | Fix the keyboard language of the selection, or of the wrong words in the paragraph you are in | ⇧⌘H | Ctrl+Shift+H |
-| Take back a fix, right after it | ⌘Z | Ctrl+Z |
+| Take back a fix, right after it | ⌘Z* | Ctrl+Z |
+
+\* In the Mac download 0.2.0, ⌘Z takes back a fix that happened by itself, but not one made with the shortcut. The next Mac
+version does both.
 
 All except Esc can be changed in the settings, under Shortcuts.
 
