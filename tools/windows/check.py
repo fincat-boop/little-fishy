@@ -1,6 +1,7 @@
 """Installs the built app and uses it like a person would: real windows, real keys, the real model.
 Takes over the mouse and keyboard, so it is for a build machine. Leaves pictures and results in check/."""
-import ctypes, ctypes.wintypes, glob, json, os, subprocess, sys, tempfile, time, traceback, urllib.request
+import ctypes, ctypes.wintypes, glob, json, os, subprocess, sys, tempfile, threading, time, traceback, urllib.request
+import psutil
 import uiautomation as ui
 from PIL import ImageGrab
 
@@ -204,6 +205,22 @@ def one_field(name, c, source, keep=None):
     note(f"{name}: the app's own undo", source.split("\n")[-1] in text_of(c), repr(text_of(c)))
 
 
+outside = set()
+
+
+def watch():
+    """Every connection of the app and of all it started that leaves this computer, except the download of the model."""
+    while True:
+        try:
+            for p in [psutil.Process(APP.pid), *psutil.Process(APP.pid).children(recursive=True)] if APP else []:
+                for c in p.net_connections("inet"):
+                    if c.raddr and not c.raddr.ip.startswith(("127.", "::1")):
+                        outside.add((p.name(), c.raddr.ip, c.raddr.port))
+        except psutil.Error:
+            pass
+        time.sleep(0.2)
+
+
 def stage(f):
     try:
         f()
@@ -361,6 +378,10 @@ def layout():
 
 
 def ends():
+    time.sleep(60)
+    print("connections", sorted(outside))
+    note("the download is seen leaving this computer", any(o[0].lower() == "curl.exe" for o in outside))
+    note("nothing else leaves it", all(o[0].lower() == "curl.exe" for o in outside), sorted(o for o in outside if o[0].lower() != "curl.exe"))
     APP.kill()
     note("a crash takes the engine along", until(lambda: not engine_runs(), 5))
 
@@ -392,6 +413,7 @@ def speed():
             p.wait()
 
 
+threading.Thread(target=watch, daemon=True).start()
 for f in (install, model, second_start, form, web, short, the_panel, layout, ends, speed):
     print("==", f.__name__, f"{time.time() - started:.0f}s", flush=True)
     stage(f)

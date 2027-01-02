@@ -136,7 +136,7 @@ Accessibility permission again; to avoid that, sign with an identity of your own
 - It installs for you alone, without administrator rights, and lives in the notification area, near the clock. Opening it again
   shows the settings.
 - Windows 11 has WebView2, the part of Microsoft Edge that draws the windows. Where it is missing, the installer downloads it
-  from Microsoft.
+  from Microsoft. Inside little fishy it is cut off from the internet, and Windows keeps it up to date outside the app.
 - Windows asks for no permission. Any program on it can read text fields and key presses, so little fishy can too.
   [What it reads](../README.md#what-it-can-read) is the same as on the Mac.
 - Keyboard fixing by itself needs Windows' own dictionaries for both languages, which come with the languages in Windows'

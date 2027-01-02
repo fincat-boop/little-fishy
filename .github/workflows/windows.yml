@@ -5,7 +5,6 @@ on:
   push:
     branches: [main, "claude/**"]
     tags: ["v*windows*"]
-  pull_request:
 permissions:
   contents: read
 jobs:
@@ -31,7 +30,7 @@ jobs:
       - if: matrix.arch == 'x64'
         run: |
           Set-WinUserLanguageList -LanguageList en-US, he-IL -Force
-          python -m pip install --quiet uiautomation==2.0.29 pillow==11.3.0
+          python -m pip install --quiet uiautomation==2.0.29 pillow==11.3.0 psutil==7.0.0
           python tools/windows/check.py
       - if: always() && matrix.arch == 'x64'
         uses: actions/upload-artifact@v4

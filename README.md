@@ -15,9 +15,10 @@ Got a reply in Spanish? Select it, and the panel shows it in your language.
 
 ## 100% on your computer
 
-- **Your words stay with you.** The translation model runs there, not on a server.
+- **Your words stay on your computer.** The translation model runs there, not on a server.
 - **No account, no cloud, no statistics.**
-- **It works offline.** The only download is the translation model, once, when you click the button.
+- **It works offline.** The only download is the translation model, once, when you click the button. On a Windows without
+  Microsoft's WebView2, which Windows 11 has, the installer also fetches that.
 - **Nothing you type or translate is saved**, in a file or in a log. Only your settings are, with the names that you teach it.
 - **It never sends a message for you.** It never presses Return.
 
@@ -115,6 +116,8 @@ In some apps little fishy has to copy and paste to read or replace text. It puts
 ## Early days
 
 - This is a beta. The Mac version has been used on one Mac so far, and its download has not been tried on another one.
+- In the Mac download 0.2.0, ⌘Z does not take back a keyboard fix made with the shortcut. It is fixed in the code, and will be
+  in the next Mac version.
 - Writing in English is new in this version and has not been in daily use yet.
 - On the Mac, tested in TextEdit and in web text fields. Not yet tested in WhatsApp, Mail or Gmail, in every browser, in full-screen
   apps, or with several displays.

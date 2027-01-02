@@ -315,6 +315,7 @@ fn main() {
 
 fn build_windows(app: &AppHandle, tx: Sender<Msg>) -> tauri::Result<()> {
     let panel = WebviewWindowBuilder::new(app, "panel", WebviewUrl::App("panel.html".into()))
+        .additional_browser_args(OFFLINE)
         .title("little fishy")
         .inner_size(160.0, 44.0)
         .decorations(false)
@@ -331,6 +332,11 @@ fn build_windows(app: &AppHandle, tx: Sender<Msg>) -> tauri::Result<()> {
     platform::prepare_panel(&panel, move |r| drop(tx.send(Msg::Dropped(r))));
     Ok(())
 }
+
+/// Only Windows reads this. The windows are drawn by WebView2, which is a whole Edge and would also look for updates and report to
+/// Microsoft by itself. It finds no address, and the pages come from inside the app. The first part is what wry passes anyway.
+const OFFLINE: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-background-networking \
+    --disable-component-update --disable-domain-reliability --disable-sync --no-pings --host-resolver-rules=\"MAP * ~NOTFOUND\"";
 
 /// The windows show fishy's own pages and nothing else.
 fn own_page(url: &tauri::Url) -> bool {
@@ -388,7 +394,7 @@ fn welcome_window(app: &AppHandle, visible: bool) -> tauri::Result<()> {
 
 /// A window of the page `label`.html, in the one colour of the page.
 fn plain_window(app: &AppHandle, label: &str, (width, height): (f64, f64), visible: bool) -> tauri::Result<tauri::WebviewWindow> {
-    let w = WebviewWindowBuilder::new(app, label, WebviewUrl::App(format!("{label}.html").into()));
+    let w = WebviewWindowBuilder::new(app, label, WebviewUrl::App(format!("{label}.html").into())).additional_browser_args(OFFLINE);
     // The page starts below the title bar. The usual style puts it underneath. The title is still there for VoiceOver and the
     // Window menu.
     #[cfg(target_os = "macos")]
